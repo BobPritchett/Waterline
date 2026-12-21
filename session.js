@@ -6,7 +6,10 @@ class DialSession {
   this.names=['Pool','Pool Spa','Master Spa'];
   this.defaults=[89,104,104];
   this.bodies=this.names.map((name,i)=>({name,temp:[86,94,95][i],target:this.defaults[i],
-   originalLight:colors[i],light:colors[i],on:i===0, jets:false,blower:false,end:null,rate:[0.03,0.36,0.42][i]}));
+   originalLight:colors[i],light:colors[i],on:i===0, jets:false,jetsOff:false,airRequested:false,
+   get blower(){return this.jets&&this.airRequested},
+   get jetStart(){return this.target-2},
+   end:null,rate:[0.03,0.36,0.42][i]}));
   this.events=[];
   // Three days of clearly labelled synthetic history for trying the wheel.
   this.startMinute=Math.floor(start/60000);
@@ -37,7 +40,7 @@ class DialSession {
  resetOverrides(){
   // Preserve observations and sensor readings. Only the overrides expire.
   this.bodies.forEach((b,i)=>{
-   b.on=i===0; b.jets=false; b.blower=false; b.end=null;
+   b.on=i===0; this.clearSpa(b);
    b.target=this.defaults[i]; b.light=b.originalLight;
   });
   this.resets++;
@@ -60,11 +63,23 @@ class DialSession {
   if(this.paused(i))return 'paused';
   return !b.on?'off':b.temp>=b.target?'ready':'warming';
  }
+ clearSpa(b){
+  b.jets=b.jetsOff=b.airRequested=false;
+  b.end=null;
+ }
+ toggleJets(i){
+  const b=this.bodies[i];
+  if(!i||!b.on)return;
+  b.jets=!b.jets;
+  // Cancel an early start back to automatic. At the threshold, respect manual off.
+  b.jetsOff=!b.jets&&b.temp>=b.jetStart-1e-8;
+  this.log(b.name+' · '+(b.jets?(b.blower?'jets and air on':'jets on'):b.jetsOff?'jets off':'jets back to automatic'));
+ }
  checkJets(i){
   const b=this.bodies[i];
-  if(i&&b.on&&!b.jets&&b.temp>=b.target-2-1e-8){
+  if(i&&b.on&&!b.jets&&!b.jetsOff&&b.temp>=b.jetStart-1e-8){
    b.jets=true;
-   this.log(b.name+' · jets on at '+Math.floor(b.temp+1e-7)+'°');
+   this.log(b.name+(b.blower?' · jets and air on at ':' · jets on at ')+Math.floor(b.temp+1e-7)+'°');
   }
  }
  toggle(i,timeout=false){
@@ -76,15 +91,15 @@ class DialSession {
    this.log(i===1?'Pool Spa on · pool paused':b.name+' heat enabled');
    this.checkJets(i);
   }else{
-   b.jets=false;b.blower=false;b.end=null;b.target=this.defaults[i];
+   this.clearSpa(b);b.target=this.defaults[i];
    this.log(b.name+(timeout?' timed out':' off')+(i===1?' · pool restored':''));
   }
  }
  blow(i){
   const b=this.bodies[i];
   if(!i||!b.on)return;
-  b.blower=!b.blower;
-  this.log(b.name+' · blower '+(b.blower?'on':'off'));
+  b.airRequested=!b.airRequested;
+  this.log(b.name+' · air '+(b.blower?'on':b.airRequested?'queued for jets':'off'));
  }
  adjust(i,value){
   if(this.paused(i)||!Number.isFinite(value))return;
@@ -104,7 +119,7 @@ class DialSession {
    let next=Math.min(finish,Math.floor(this.now)+1);
    this.bodies.forEach((b,i)=>{
     if(b.end!==null)next=Math.min(next,b.end);
-    if(i&&b.on&&!b.jets&&b.temp<b.target-2)next=Math.min(next,this.now+(b.target-2-b.temp)/b.rate);
+    if(i&&b.on&&!b.jets&&!b.jetsOff&&b.temp<b.jetStart)next=Math.min(next,this.now+(b.jetStart-b.temp)/b.rate);
     if(this.phase(i)==='warming')next=Math.min(next,this.now+(b.target-b.temp)/b.rate);
    });
    const dt=next-this.now;

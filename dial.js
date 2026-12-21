@@ -199,6 +199,21 @@ const dial=(()=>{
    g.restore();
   }
  }
+ function jetText(b){
+  return b.jets?'Jets on':b.jetsOff?'Jets off':'Jets start at '+fmt(b.jetStart);
+ }
+ function drawJetHint(g,b){
+  const lines=b.jetsOff?['Jets','off']:['Jets','start at',fmt(b.jetStart)];
+  g.save();
+  g.textAlign='center';g.textBaseline='middle';
+  lines.forEach((s,k)=>{
+   const last=k===lines.length-1;
+   g.font=last?'700 15px Segoe UI':'600 12px Segoe UI';
+   g.fillStyle=last?'#a7edff':'#b9d7ed';
+   g.fillText(s,48,98+(k-(lines.length-1)/2)*15,45);
+  });
+  g.restore();
+ }
  function draw(now){
   const i=selected,b=read(i),g=ctx;
   g.clearRect(0,0,240,240);
@@ -212,6 +227,8 @@ const dial=(()=>{
   const arc=(r,w,color,start=0,end=2*Math.PI)=>{
    g.beginPath();g.arc(120,120,r,start,end);g.lineWidth=w;g.strokeStyle=color;g.stroke();
   };
+  // Canvas angles start at three o'clock, CSS conic gradients at twelve.
+  knob.style.setProperty('--ambient','conic-gradient(from '+(angle+Math.PI/2)+'rad,'+stops.join(',')+')');
   arc(113,10,band);
   for(let j=0;j<60;j++)arc(102,j%5?2:5,j%5?'#2a4259':'#647e94',j*Math.PI/30,j*Math.PI/30+0.013);
   function print(str,y,size,color='#f4fbff',weight=600,max=180){
@@ -228,8 +245,13 @@ const dial=(()=>{
    g.fillText(label,cx,y,w-12);
   }
   print(toast&&now<until?toast:b.name.toUpperCase(),48,15,'#cbe0f2',700,119);
-  if((b.jets||b.blower)&&edit===null)jets(g,reduced.matches?315:now,b);
-  print(fmt(edit??b.temp),97,56,'#f6fbff',650,125);
+  const hint=!live&&i&&b.on&&!b.jets&&edit===null;
+  if(hint)drawJetHint(g,b);
+  if(b.jets&&edit===null)jets(g,reduced.matches?315:now,b);
+  g.save();
+  if(hint)g.translate(16,0);
+  print(fmt(edit??b.temp),97,56,'#f6fbff',650,hint?116:125);
+  g.restore();
   print(message(b),141,16,b.phase==='ready'?'#ffafa0':'#a8deff',600,174);
   if(edit!==null){
    print('−                           +',97,26,'#80d5ff',600,173);
@@ -238,6 +260,12 @@ const dial=(()=>{
    print(b.mode||'Live view',179,14,'#8ec8ef',600,130);
   }else if(i&&b.on){
    button(82,74,'Air',b.blower?'#60dfd2':null,173,b.blower?'#053035':'#60dfd2');
+   if(b.airRequested&&!b.jets){
+    // Outline stays hollow until air actually runs. A small clock means queued.
+    g.strokeStyle='#60dfd2';g.lineWidth=1.5;
+    g.beginPath();g.arc(60,173,6,0,2*Math.PI);g.stroke();
+    g.beginPath();g.moveTo(60,169);g.lineTo(60,173);g.lineTo(63,175);g.stroke();
+   }
    button(159,70,'Stop','#883748',173);
    print(duration(Math.ceil(b.end-sim.now))+' left',202,12,'#b6cee5');
   }else{
@@ -258,9 +286,12 @@ const dial=(()=>{
   q('.logMode').hidden=!book;
   q('.logMode').textContent=book?.list?'Graph':'List';
   q('.airButton').hidden=!!menu||live||!i||!b.on||!!book||edit!==null;
-  q('.airButton').setAttribute('aria-pressed',String(!!b.blower));
+  const queued=b.airRequested&&!b.jets;
+  q('.airButton').setAttribute('aria-pressed',String(!!b.airRequested));
+  q('.airButton').dataset.queued=String(!!queued);
+  q('.airButton').title=queued?'Air queued for jets. Tap to cancel.':'Toggle air';
   q('.near').hidden=live||!i;
-  q('.near').disabled=edit!==null||!b.on||b.jets||(b.target-2-b.temp)/b.rate>=b.end-sim.now;
+  q('.near').disabled=edit!==null||!b.on||b.jets||b.jetsOff||(b.jetStart-b.temp)/b.rate>=b.end-sim.now;
   q('.clock').textContent=live?'Read only':'Demo · '+hhmm(sim.startMinute+sim.now)+'  (+'+duration(sim.now)+')';
   q('.pager').querySelectorAll('button').forEach((el,k)=>{
    el.setAttribute('aria-pressed',String(i===k));
@@ -278,13 +309,14 @@ const dial=(()=>{
   q('.timeLeft').textContent=live?'Panel target':i?'Auto-off':'Pool timer';
   q('.remaining').textContent=live?fmt(b.target):b.end!=null?duration(Math.ceil(b.end-sim.now))+' left':i?'2 h from start':'No timer';
   q('.jetLabel').textContent=live?'Forecast':i?'Jets':'Heat control';
-  q('.jets').textContent=live?(b.eta?shortClock(b.eta):status(b,i)):i?(b.jets?'On':b.on?'At '+fmt(b.target-2):'Off'):(b.phase==='paused'?'Spa priority':b.on?'Enabled':'Off');
+  q('.jets').textContent=live?(b.eta?shortClock(b.eta):status(b,i)):i?(!b.on||b.jetsOff?'Off':b.jets?'On':'At '+fmt(b.jetStart))+(queued?' · Air queued':''):(b.phase==='paused'?'Spa priority':b.on?'Enabled':'Off');
   q('.routing').textContent=menu?(menu.page==='colors'?'Rotate to preview a color or show. Push to apply it until 3 AM. Restore returns to '+b.originalLight+'.':'Rotate the rim to highlight an item. Push to select. Back returns to the dial.'):book?(live?'Air and active water readings from the dashboard.':'Example days plus this simulated session. Rotate by day in the graph or by minute in the list.'):live?'Panel data only. Switch to Demo to try the controls.':
     i===2?'The Master spa has a separate heater.':sim.bodies[1].on?'Pool Spa has priority. Stopping it restores the pool’s previous heat setting.':'The pool and Pool Spa share a heater. Starting this spa pauses pool heat.';
   q('.instructions').textContent=menu?'Rotate to choose. Push to select.':
    book?(book.list?'Rotate by minute. Tap for the graph or push for the menu.':'Rotate by day. Tap for the list or push for the menu.'):
    edit!==null?'Rotate to set a temperature. Tap Save or Cancel.':
    live?'Rotate to switch bodies. Push for the menu. Live readings only.':
+   i&&b.on?(b.jets?'Tap the spray to stop jets.':'Tap the jet text to start jets now.')+(queued?' Air will start with the jets.':' Push for the menu.'):
    'Rotate to switch bodies. Tap the screen to start or stop. Push for the menu.';
   q('.skip').disabled=edit!==null||sim.phase(i)!=='warming'||(b.end!=null&&(b.target-b.temp)/b.rate>=b.end-sim.now);
   q('.expire').disabled=edit!==null||!b.end;
@@ -294,7 +326,7 @@ const dial=(()=>{
    const li=document.createElement('li'),t=document.createElement('time');
    t.textContent='+'+duration(e.minute);li.append(t,e.text);return li;
   }));
-  canvas.setAttribute('aria-label',menu?(menu.page==='colors'?'Light color':'Menu')+', '+menu.items[menu.pos]:book?b.name+' '+book.key+' '+(book.list?'list '+(book.rows[book.cursor]?hhmm(book.rows[book.cursor][0]):''):'graph'):b.name+', '+fmt(edit??b.temp)+', '+message(b)+(b.jets?', jets on':'')+(b.blower?', blower on':''));
+  canvas.setAttribute('aria-label',menu?(menu.page==='colors'?'Light color':'Menu')+', '+menu.items[menu.pos]:book?b.name+' '+book.key+' '+(book.list?'list '+(book.rows[book.cursor]?hhmm(book.rows[book.cursor][0]):''):'graph'):b.name+', '+fmt(edit??b.temp)+', '+message(b)+(!live&&i&&b.on&&edit===null?', '+jetText(b)+(b.blower?', air on':queued?', air queued':''):''));
   draw(performance.now());
  }
  function step(){
@@ -336,10 +368,11 @@ const dial=(()=>{
   if(menu||book||live||sim.paused(selected))return;
   edit=edit===null?sim.bodies[selected].target:null;update();
  }
+ function toggleJets(){if(menu||live||book||edit!==null)return;step();sim.toggleJets(selected);update()}
  function blower(){if(menu||live||book||edit!==null)return;step();sim.blow(selected);update()}
  q('.browse').onclick=browse;q('.airButton').onclick=blower;q('.logMode').onclick=toggleLog;
  q('.three').onclick=()=>{step();sim.advance(sim.nextReset-sim.now);update()};
- q('.near').onclick=()=>{step();const b=sim.bodies[selected];if(b.on&&!b.jets)sim.advance(Math.min((b.target-2-b.temp)/b.rate,b.end-sim.now));update()};
+ q('.near').onclick=()=>{step();const b=sim.bodies[selected];if(b.on&&!b.jets&&!b.jetsOff)sim.advance(Math.min((b.jetStart-b.temp)/b.rate,b.end-sim.now));update()};
  q('.pager').querySelectorAll('button').forEach((el,k)=>el.onclick=()=>select(k));
  q('.mode').querySelectorAll('button').forEach((el,k)=>el.onclick=()=>{step();live=!!k;edit=null;menu=null;book=null;toast='';update()});
  q('.left').onclick=()=>turn(-1);q('.right').onclick=()=>turn(1);
@@ -351,11 +384,12 @@ const dial=(()=>{
  const knob=q('.device');
  knob.addEventListener('wheel',e=>{e.preventDefault();if(e.deltaY)turn(Math.sign(e.deltaY))},{passive:false});
  knob.onkeydown=e=>{
-  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter',' ','Escape','t','T','l','L'].includes(e.key)){
+  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter',' ','Escape','t','T','l','L','j','J'].includes(e.key)){
    e.preventDefault();
    if(e.key.startsWith('Arrow'))turn(['ArrowRight','ArrowUp'].includes(e.key)?1:-1);
    else if(e.key==='Escape'){if(menu?.page==='colors')menuPage();else menu=null;edit=null;book=null;update()}
    else if(e.key.toLowerCase()==='l'&&!e.repeat&&!menu)browse();
+   else if(e.key.toLowerCase()==='j'&&!e.repeat)toggleJets();
    else if(e.key.toLowerCase()==='t')changeTarget();
    else if(!e.repeat&&['Enter',' '].includes(e.key))push();
   }
@@ -395,6 +429,10 @@ const dial=(()=>{
   if(live)return;
   const active=sim.bodies[selected].on;
   if(y< -54)return;
+  if(selected&&active&&y>=-51&&y<=6){
+   const running=sim.bodies[selected].jets;
+   if(x>=-104&&x<=(running?-60:-47)||running&&x>=60&&x<=104)return toggleJets();
+  }
   if(y<36&&active&&!sim.paused(selected))return changeTarget();
   if(selected&&active){
    if(y<34||y>72)return;

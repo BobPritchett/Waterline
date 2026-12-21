@@ -45,7 +45,9 @@ assert.equal(slow.phase(0),'warming');
 for(const i of [1,2]){
  const m=new Session(new Date(2026,4,1,12).getTime()),s=m.bodies[i];
  m.blow(i);assert.equal(s.blower,false);
- m.toggle(i);m.blow(i);assert.equal(s.blower,true);
+ m.toggle(i);m.blow(i);
+ assert.equal(s.airRequested,true);
+ assert.equal(s.blower,false);
  m.advance((s.target-2-s.temp)/s.rate-0.01);
  assert.equal(s.jets,false);
  m.advance(0.01);
@@ -58,6 +60,28 @@ for(const i of [1,2]){
  m.advance(120);
  assert.equal(s.jets,false);assert.equal(s.blower,false);
  assert.equal(s.target,104);
+}
+for(const i of [1,2]){
+ const m=new Session(new Date(2026,4,1,12).getTime()),b=m.bodies[i];
+ m.toggleJets(i);assert(!b.jets);
+ m.toggle(i);
+ const deadline=b.end;
+ m.blow(i);m.blow(i);assert(!b.airRequested);
+ m.toggleJets(i);assert(b.jets&&!b.blower);
+ m.blow(i);assert(b.blower);
+ m.toggleJets(i);assert(!b.jets&&!b.blower&&!b.jetsOff);
+ m.advance(1);assert(!b.jets);
+ m.adjust(i,Math.floor(b.temp)+2);
+ assert(b.jets&&b.blower);
+ m.toggleJets(i);assert(b.jetsOff&&!b.blower);
+ m.advance(10);assert(!b.jets&&!b.blower);
+ m.toggleJets(i);assert(b.jets&&b.blower);
+ m.toggleJets(i);m.blow(i);m.toggleJets(i);assert(b.jets&&!b.blower);
+ assert.equal(b.end,deadline);
+ m.toggleJets(i);m.blow(i);m.toggle(i);
+ assert(!b.jetsOff&&!b.jets&&!b.airRequested&&!b.blower);
+ m.toggle(i);m.blow(i);m.advance(120);
+ assert(!b.on&&!b.airRequested&&!b.blower);
 }
 const hold=new Session(new Date(2026,4,1,12).getTime());
 hold.adjust(0,85);assert.equal(hold.phase(0),'ready');
@@ -78,7 +102,7 @@ assert.equal(nightly.resets,1);
 assert.deepEqual(nightly.bodies.map(b=>b.on),[true,false,false]);
 assert.deepEqual(nightly.bodies.map(b=>b.target),[89,104,104]);
 assert.deepEqual(nightly.bodies.map(b=>b.light),['Red','Magenta','White']);
-assert(nightly.bodies.every(b=>!b.blower&&!b.jets&&b.end===null));
+assert(nightly.bodies.every(b=>!b.blower&&!b.airRequested&&!b.jets&&!b.jetsOff&&b.end===null));
 assert.equal(nightly.samples.length,4351);
 nightly.setColor(1,'Royal');
 nightly.advance(1440);

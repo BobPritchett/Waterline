@@ -7,6 +7,12 @@
 .hardware .studio-head span{font-size:12px}
 .device{flex:none;width:310px;height:310px;max-width:100%;aspect-ratio:1/1;position:relative;margin:38px auto 32px;touch-action:none;border-radius:50%;user-select:none;cursor:grab;box-shadow:0 1px #fcffff,0 4px 0 #92a0ac,0 7px 0 #84939e,0 10px 0 #6c7a85,0 13px 1px #52616c,1px 18px 10px #10223555,3px 30px 36px #1a405842}
 .device:active{cursor:grabbing}
+/* A diffused wash and a thin light guide beneath the metal rim. */
+.device::before,.device::after{content:"";position:absolute;pointer-events:none;border-radius:inherit;background:var(--ambient)}
+.device::before{inset:-8px;transform:translateY(8px);filter:blur(16px);opacity:.78}
+.device::after{inset:-2px;transform:translateY(4px);box-shadow:0 0 2px #fff9;opacity:.94}
+.device .rim{z-index:1}
+.device canvas{z-index:2}
 .device canvas{background:#041427;border-radius:50%;width:240px;height:240px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 6px #11161b,0 0 0 8px #344452,0 0 0 9px #ffffffbd,0 0 0 11px #52606e9e;cursor:pointer}
 .rim{position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(from 0deg,#14233022 0deg,transparent .42deg,#ffffff60 .83deg,transparent 1.2deg),conic-gradient(#e7edf1,#9caab3 12%,#f8fafb 18%,#a7b7c4 30%,#d5e0e6 37%,#f8fafb 45%,#9aaab3 55%,#e4eff6 65%,#b1b9be 75%,#ffffff 88%,#e7edf1);box-shadow:inset 0 0 0 1px #faffffb3,inset 0 0 0 4px #68798638,inset 0 0 13px #25374582}
 .rim:after{content:"";position:absolute;left:calc(50% - 2px);top:5px;width:4px;height:14px;border-radius:4px;background:#1d374b;box-shadow:1px 1px 1px #fafafa}
@@ -57,7 +63,8 @@
 .dial-actions{display:flex;gap:12px;margin-top:16px;flex-wrap:wrap}
 .dial-actions button{border:1px solid #bad2e1;border-radius:10px;font-size:14px;padding:9px 14px;color:#17455f}
 .dial-actions .airButton{min-width:72px;border:2px solid #046978;border-radius:24px;background:transparent;color:#046978}
-.dial-actions .airButton[aria-pressed=true]{background:#046978;color:#f5fffe}
+.dial-actions .airButton[data-queued=true]{border-style:dashed}
+.dial-actions .airButton[aria-pressed=true]:not([data-queued=true]){background:#046978;color:#f5fffe}
 .jumps .reset{margin-left:0}
 .jumps button{padding:8px 9px}
 .hardware .instructions{max-width:370px}
