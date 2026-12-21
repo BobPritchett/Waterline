@@ -219,9 +219,12 @@ const dial=(()=>{
   }
   if(menu)return drawMenu(g,print);
   if(book)return drawBook(g,print);
-  function button(cx,w,label,fill,y=179){
-   g.beginPath();g.roundRect(cx-w/2,y-17,w,34,17);g.fillStyle=fill;g.fill();
-   g.textAlign='center';g.textBaseline='middle';g.font='650 14px Segoe UI';g.fillStyle='#f5faff';
+  function button(cx,w,label,fill,y=179,ink='#f5faff'){
+   const inset=fill?0:1;
+   g.beginPath();g.roundRect(cx-w/2+inset,y-17+inset,w-2*inset,34-2*inset,17-inset);
+   if(fill){g.fillStyle=fill;g.fill()}
+   else{g.strokeStyle=ink;g.lineWidth=2;g.stroke()}
+   g.textAlign='center';g.textBaseline='middle';g.font='650 14px Segoe UI';g.fillStyle=ink;
    g.fillText(label,cx,y,w-12);
   }
   print(toast&&now<until?toast:b.name.toUpperCase(),48,15,'#cbe0f2',700,119);
@@ -234,7 +237,7 @@ const dial=(()=>{
   }else if(live){
    print(b.mode||'Live view',179,14,'#8ec8ef',600,130);
   }else if(i&&b.on){
-   button(82,74,b.blower?'Air on':'Air off',b.blower?'#00817c':'#204267',173);
+   button(82,74,'Air',b.blower?'#60dfd2':null,173,b.blower?'#053035':'#60dfd2');
    button(159,70,'Stop','#883748',173);
    print(duration(Math.ceil(b.end-sim.now))+' left',202,12,'#b6cee5');
   }else{
@@ -256,7 +259,6 @@ const dial=(()=>{
   q('.logMode').textContent=book?.list?'Graph':'List';
   q('.airButton').hidden=!!menu||live||!i||!b.on||!!book||edit!==null;
   q('.airButton').setAttribute('aria-pressed',String(!!b.blower));
-  q('.airButton').textContent='Blower '+(b.blower?'on':'off');
   q('.near').hidden=live||!i;
   q('.near').disabled=edit!==null||!b.on||b.jets||(b.target-2-b.temp)/b.rate>=b.end-sim.now;
   q('.clock').textContent=live?'Read only':'Demo · '+hhmm(sim.startMinute+sim.now)+'  (+'+duration(sim.now)+')';
