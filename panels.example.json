@@ -1,0 +1,10 @@
+{
+  "shared": {
+    "name": "Pool and spa",
+    "host": "<pool-panel-ip>"
+  },
+  "therapy": {
+    "name": "Standalone spa",
+    "host": "<spa-panel-ip>"
+  }
+}

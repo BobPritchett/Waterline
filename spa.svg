@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 210">
+<defs>
+<linearGradient id="side"><stop stop-color="#4275b0"/><stop offset=".32" stop-color="#709dd1"/><stop offset=".77" stop-color="#2e65a1"/><stop offset="1" stop-color="#17447c"/></linearGradient>
+<linearGradient id="water" x2="0" y2="1"><stop stop-color="#298fd0"/><stop offset="1" stop-color="#74e8f0"/></linearGradient>
+<clipPath id="inner"><ellipse cx="134" cy="98" rx="91" ry="39"/></clipPath>
+<path id="steam" d="M0 0c-16-15 18-23 2-40"/>
+</defs>
+<ellipse cx="136" cy="144" rx="113" ry="51" fill="#062955" opacity=".4"/>
+<g stroke="#c6e6ff" stroke-linejoin="round">
+<path d="M27 98v39a107 48 0 0 0 214 0V98Z" fill="url(#side)"/>
+<path d="M27 107a107 48 0 0 0 214 0m-214 20a107 48 0 0 0 214 0" fill="none" opacity=".78"/>
+<path d="M32 113v38m10-29v39m16-29v39m21-32v39m26-34v39m29-37v39m29-41v39m26-44v39m21-46v39m16-49v39m10-48v38" opacity=".6"/>
+<ellipse cx="134" cy="98" rx="107" ry="48" fill="#c6e2fb"/>
+<ellipse cx="134" cy="98" rx="91" ry="39" fill="#245885"/>
+<g clip-path="url(#inner)">
+<ellipse cx="134" cy="109" rx="94" ry="39" fill="url(#water)"/>
+<ellipse cx="134" cy="117" rx="66" ry="28" fill="#287fc1" opacity=".44"/>
+<g stroke="#e0ffff" fill="none" stroke-linecap="round" stroke-width="1.6">
+<path d="M62 112q14 15 56 17m12 1h14m11-1q21-1 36-10m-95-14q22 12 48 8m11-2q13-1 20-8m-97-9q14-15 39-13m54 1q18 1 24 8"/>
+<circle cx="90" cy="115" r="3"/><circle cx="103" cy="119" r="1"/><circle cx="75" cy="101" r="2"/>
+<circle cx="154" cy="91" r="4"/><circle cx="166" cy="98" r="1.5"/><circle cx="181" cy="110" r="3"/><circle cx="200" cy="102" r="2"/><circle cx="131" cy="121" r="2.5"/><circle cx="117" cy="98" r="2"/>
+</g></g>
+<g stroke-width="3" fill="none" stroke-linecap="round" stroke="#d8f7ff">
+<use href="#steam" x="107" y="83"/><use href="#steam" x="133" y="72"/><use href="#steam" x="159" y="80"/>
+</g>
+</g>
+<path d="M63 36l2 8 7 2-7 2-2 8-2-8-7-2 7-2zm144 0 1.5 6 6 1.5-6 1.5-1.5 6-1.5-6-6-1.5 6-1.5zM32 156l1 5 5 1-5 1-1 5-1-5-5-1 5-1z" fill="#e3fcff"/>
+</svg>

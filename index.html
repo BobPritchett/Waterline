@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Waterline · IntelliCenter monitor</title>
+<link rel="icon" href="/logo.svg">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/extra.css">
+<script src="/session.js" defer></script>
+<script src="/trends.js" defer></script>
+<script src="/dial.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <div class="brand"><img alt="" src="/logo.svg" width="36" height="36">Waterline</div>
+  <span class="product">Pentair IntelliCenter</span>
+  <div class="lock"><span data-icon="lock"></span>Read only</div>
+</div></header>
+<main class="wrap">
+<div class="headline">
+ <h1>Pool &amp; spa monitor</h1>
+ <div class="check"><span id="fresh" role="status">Connecting to panels…</span>
+ <button id="refresh" title="Refresh readings" aria-label="Refresh readings"><span data-icon="refresh"></span></button></div>
+</div>
+<nav aria-label="Dashboard views">
+ <button data-view="overview"><span data-icon="grid"></span>Overview</button>
+ <button data-view="equipment"><span data-icon="box"></span>Equipment</button>
+ <button data-view="schedules"><span data-icon="calendar"></span>Schedules</button>
+ <button data-view="history"><span data-icon="chart"></span>History</button>
+ <button data-view="knob"><span data-icon="dial"></span>Knob</button>
+</nav>
+<div class="switch" role="group" aria-label="Controllers">
+<button data-show="all" aria-pressed="true">Both</button>
+<button data-show="pool" aria-pressed="false">Pool &amp; spa</button>
+<button data-show="spa" aria-pressed="false">Master Spa</button>
+</div>
+<div id="tools" hidden><label><span data-icon="search"></span><input id="search" placeholder="Search equipment" type="search" aria-label="Search equipment"></label>
+<select aria-label="Equipment category" id="category"><option value="">All categories</option></select></div>
+<div id="notice" role="alert" hidden></div>
+<section id="knob" hidden>
+ <div class="studio">
+  <div class="hardware">
+   <div class="studio-head"><strong>ELECROW 1.28″</strong><span>240 × 240 px</span></div>
+   <div class="device" tabindex="0" role="group" aria-label="Rotary knob. Arrow keys rotate, Enter opens the menu or selects. Tap the screen buttons to start or stop.">
+    <div class="rim"></div>
+    <canvas width="240" height="240" role="img" aria-label="Round display"></canvas>
+   </div>
+   <div class="physical"><button class="left" aria-label="Rotate left">↶</button><button class="push">Push</button><button class="right" aria-label="Rotate right">↷</button></div>
+   <div class="instructions"></div>
+  </div>
+  <div class="desk">
+   <div class="studio-head"><h2>Knob prototype</h2><div class="mode"><button>Demo</button><button>Live</button></div></div>
+   <p class="isolation">Simulation only · No equipment commands</p>
+   <div class="pager"><button>Pool<small></small></button><button>Pool Spa<small></small></button><button>Master Spa<small></small></button></div>
+   <div class="readout"><div><span class="timeLeft"></span><b class="remaining"></b></div><div><span class="jetLabel"></span><b class="jets"></b></div><button class="targetEdit">Adjust target</button></div>
+   <div class="dial-actions"><span class="lightChoice"><i></i><span></span></span><button class="browse" hidden>Back to dial</button><button class="airButton" hidden>Blower off</button><button class="logMode" hidden>List</button></div>
+   <p class="routing"></p>
+   <div class="demo-tools">
+    <div class="studio-head"><b class="clock"></b><select class="speed" aria-label="Simulation speed"><option value="1">Real time</option><option value="60">60× speed</option><option value="300">300× speed</option></select></div>
+    <div class="jumps"><button class="near">Skip to jets</button><button class="skip">Skip to target</button><button class="expire">Skip to timeout</button><button class="three">Skip to 3 AM</button><button class="reset">Reset demo</button></div>
+    <ol class="events" aria-label="Recent demo events"></ol>
+   </div>
+  </div>
+ </div>
+</section>
+<section id="history" hidden>
+ <div class="studio-head"><h2>Temperature history</h2>
+ <div class="range"><select aria-label="History period"><option value="0.25">15 minutes</option><option value="1" selected>Last hour</option><option value="6">6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select>
+ <a href="/history.csv" download>Export CSV</a></div></div>
+ <p id="logStatus" role="status"></p>
+ <div id="graphs"></div>
+ <p>Only active water modes are recorded. Gaps indicate a missing reading or an inactive mode. New samples are kept in memory until the dashboard exits. Export CSV to keep them. Previously saved readings remain available.</p>
+</section>
+<div id="panels"><p>Reading equipment on the local network…</p></div>
+<footer><span>Local connection &nbsp;·&nbsp; Live refresh every 30 s · Session log · Auto-close after 90 s idle</span><span id="count"></span></footer>
+</main>
+</body></html>
