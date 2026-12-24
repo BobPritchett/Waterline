@@ -9,7 +9,7 @@ def read(name):
 def build():
     html=read('index.html')
     studio=html[html.index('<section id="knob"'):html.index('<section id="history"')]
-    studio=studio.replace('id="knob" hidden','id="knob"').replace('<button>Live</button>','')
+    studio=studio.replace('id="knob" hidden','id="knob"').replace('<div class="mode"><button>Demo</button><button>Live</button></div>','')
     studio=studio.replace('Knob prototype','Knob simulator')
     js=read('dial.js')
     js=js[:js.index('  const p=panels.find')]+js[js.index(' }\n const status='):]
@@ -21,11 +21,11 @@ def build():
 <title>Waterline · Offline knob demo</title><style>
 {read('style.css')}
 {read('extra.css')}
-main.wrap{{padding-block:clamp(14px,5vh,60px)}}.brand svg{{width:36px;height:36px;stroke:none}}.mode button{{cursor:default}}.lock{{color:#265d71}}
+main.wrap{{padding-block:clamp(14px,4vh,56px)}}.wrap{{width:min(1100px,94%)}}footer{{flex-wrap:wrap;margin:0 4px}}.brand svg{{width:36px;height:36px;stroke:none}}.lock{{color:#265d71}}
 </style></head><body>
 <header><div class="wrap bar"><div class="brand">{read('logo.svg')}Waterline</div><span class="product">Pool &amp; spa</span><div class="lock">Offline demo</div></div></header>
 <main class="wrap">{studio}
-<footer>Example temperatures only · Push for the menu, then rotate to Light color or Daily log. Reloading resets the demo.</footer>
+<footer><span>Click the glass to tap. Use the Press display button for a mechanical click.</span><span>Drag or scroll to rotate &nbsp; · &nbsp; ← → &nbsp; Rotate &nbsp; · &nbsp; Esc &nbsp; Back</span></footer>
 </main>
 <script>
 {read('session.js')}

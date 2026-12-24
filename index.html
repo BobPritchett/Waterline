@@ -42,27 +42,109 @@
 <section id="knob" hidden>
  <div class="studio">
   <div class="hardware">
-   <div class="studio-head"><strong>ELECROW 1.28″</strong><span>240 × 240 px</span></div>
-   <div class="device" tabindex="0" role="group" aria-label="Rotary knob. Arrow keys rotate, Enter opens the menu or selects. Tap the screen buttons to start or stop. Tap the jet text or spray to toggle jets, or press J.">
+   <div class="studio-head"><strong>ELECROW 1.28″</strong><span>240 × 240</span></div>
+   <div class="device" tabindex="0" role="group" aria-label="Rotary display. Arrow keys rotate. Use the Press display button for a mechanical click. Escape goes back. T edits temperature, J toggles Master Spa jets, A toggles Air, L opens Lights.">
     <div class="rim"></div>
-    <canvas width="240" height="240" role="img" aria-label="Round display"></canvas>
+    <canvas width="480" height="480" role="img" aria-label="Round display"></canvas>
    </div>
-   <div class="physical"><button class="left" aria-label="Rotate left">↶</button><button class="push">Push</button><button class="right" aria-label="Rotate right">↷</button></div>
+   <div class="physical">
+    <button class="left" aria-label="Rotate left"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 3 8M4 5v6h6"/></svg></button>
+    <button class="push">Press display</button>
+    <button class="right" aria-label="Rotate right"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-3 8m3-14v6h-6"/></svg></button>
+   </div>
    <div class="instructions"></div>
   </div>
   <div class="desk">
    <div class="studio-head"><h2>Knob prototype</h2><div class="mode"><button>Demo</button><button>Live</button></div></div>
    <p class="isolation">Simulation only · No equipment commands</p>
-   <div class="pager"><button>Pool<small></small></button><button>Pool Spa<small></small></button><button>Master Spa<small></small></button></div>
-   <div class="readout"><div><span class="timeLeft"></span><b class="remaining"></b></div><div><span class="jetLabel"></span><b class="jets"></b></div><button class="targetEdit">Adjust target</button></div>
-   <div class="dial-actions"><span class="lightChoice"><i></i><span></span></span><button class="browse" hidden>Back to dial</button><button class="airButton" aria-pressed="false" hidden>Air</button><button class="logMode" hidden>List</button></div>
+   <div class="site-picker">
+    <label for="demo-site">Demo installation</label>
+    <select class="installation" id="demo-site"></select>
+    <button class="discover"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Discover</button>
+   </div>
+   <div class="pager" aria-label="Display destinations">
+    <button data-view-id="2"><svg viewBox="0 0 24 24"><path d="M2 13h20M3 13l1 5q.5 2 3 2h10q2 0 3-2l1-5M7 9c2-3-2-3 0-6m5 6c2-3-2-3 0-6m5 6c2-3-2-3 0-6"/></svg><span>Master Spa</span><small></small></button>
+    <button data-view-id="1"><svg viewBox="0 0 24 24"><circle cx="8" cy="6" r="2.4"/><circle cx="16" cy="9" r="1.6"/><path d="M2 14q2.5-2 5 0t5 0 5 0 5 0M2 19q2.5-2 5 0t5 0 5 0 5 0"/></svg><span>Pool Spa</span><small></small></button>
+    <button data-view-id="0"><svg viewBox="0 0 24 24"><path d="M6 14V5q0-3 3-2M15 14V5q0-3 3-2M6 7h9m-9 4h9M2 15q2.5-2 5 0t5 0 5 0 5 0M2 20q2.5-2 5 0t5 0 5 0 5 0"/></svg><span>Pool</span><small></small></button>
+    <button data-view-id="3"><svg viewBox="0 0 24 24"><path d="M4 6h6m4 0h6M4 12h12m4 0h0M4 18h1m4 0h11"/><circle cx="12" cy="6" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg>Settings<small></small></button>
+    <button data-view-id="4"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 1 1 4.4 2.4Q12 12.4 12 14m0 3h.01"/></svg>Help</button>
+   </div>
+   <div class="dial-actions">
+    <button class="lightChoice" aria-label="Lights"><i></i><span></span></button>
+    <button class="targetEdit">Set target</button>
+    <button class="airButton" aria-pressed="false" hidden>Air</button>
+    <button class="rename" hidden>Rename</button>
+    <button class="browse" hidden>Back to dial</button>
+    <button class="logMode" hidden>List</button>
+   </div>
    <p class="routing"></p>
    <div class="demo-tools">
-    <div class="studio-head"><b class="clock"></b><select class="speed" aria-label="Simulation speed"><option value="1">Real time</option><option value="60">60× speed</option><option value="300">300× speed</option></select></div>
-    <div class="jumps"><button class="near">Skip to jets</button><button class="skip">Skip to target</button><button class="expire">Skip to timeout</button><button class="three">Skip to 3 AM</button><button class="reset">Reset demo</button></div>
-    <ol class="events" aria-label="Recent demo events"></ol>
+    <div class="studio-head"><b>Demo time</b><span class="clock"></span><select class="speed" aria-label="Simulation speed"><option value="1">Real time</option><option value="60">60× speed</option><option value="300">300× speed</option></select></div>
+    <div class="jumps"><button class="near">Skip to jets</button><button class="skip">Skip to target</button><button class="reset">Reset demo</button></div>
    </div>
   </div>
+  <aside class="phone-bay" aria-label="Simulated phone" hidden>
+   <div class="phone">
+    <div class="phone-bar" aria-hidden="true">9:41<i></i><svg viewBox="0 0 50 16"><path d="M1 13v-2m4 2V8m4 5V5m4 8V2" stroke-width="2.5"/><rect x="23" y="2" width="23" height="12" rx="3" stroke-width="1.2"/><path d="M49 7v2"/><rect x="25" y="4" width="17" height="8" rx="1" fill="currentColor" stroke="none"/></svg></div>
+    <div class="phone-nav"><button class="phone-back">‹ Back</button><span class="phone-place"></span><button class="phone-cancel">Cancel</button></div>
+    <div class="phone-body">
+     <div class="phone-step" data-phone="scan">
+      <h2>Join the knob</h2>
+      <p>Scan the code on the display to join Waterline’s temporary Wi-Fi.</p>
+      <div class="scan-frame"><canvas class="scan-code" width="222" height="222" aria-hidden="true"></canvas></div>
+      <button class="phone-primary scan">Scan QR code</button>
+      <button class="manual">Join manually</button>
+     </div>
+     <div class="phone-step" data-phone="join" hidden>
+      <div class="signal-icon"><svg viewBox="0 0 24 24"><path d="M2 8q10-9 20 0M5 12q7-6.5 14 0M8 16q4-4 8 0M12 20h.01"/></svg></div>
+      <h2>Join Waterline-Demo?</h2>
+      <p>This network connects your phone to the knob during setup. It has no internet access.</p>
+      <button class="phone-primary join">Join</button>
+     </div>
+     <div class="phone-step" data-phone="manual" hidden>
+      <h2>Join Wi-Fi</h2>
+      <p>Use the temporary password shown on the knob.</p>
+      <label>Network<select class="temporary-network"><option value="">Choose a network</option><option>Waterline-Demo</option></select></label>
+      <label>Temporary password<input class="join-key" type="password" autocomplete="off" maxlength="8" placeholder="8 characters"></label>
+      <p class="join-error" role="alert"></p>
+      <button class="phone-primary join-manual">Join</button>
+     </div>
+     <div class="phone-step" data-phone="connected" hidden>
+      <div class="signal-icon">✓</div>
+      <h2>Waterline-Demo</h2>
+      <strong>Connected without internet</strong>
+      <p>Stay on this Wi-Fi network. Open the knob’s setup page at <b>192.168.4.1</b> to continue.</p>
+      <button class="phone-primary portal">Open setup page</button>
+     </div>
+     <div class="phone-step" data-phone="setup" hidden>
+      <h2>Set up Waterline</h2>
+      <p>Use the code on the knob and a demo network. Never enter a real password.</p>
+      <label>Setup code<input class="setup-code" autocomplete="off" spellcheck="false" autocapitalize="characters" maxlength="8" placeholder="Code on the display"></label>
+      <label>Home Wi-Fi<select class="network-name"></select></label>
+      <label class="other-network" hidden>Network name<input class="typed-name" autocomplete="off" spellcheck="false" maxlength="32" placeholder="Try Garden or Home"></label>
+      <label>Demo password <b>sunbeam8</b><input class="home-key" type="password" autocomplete="off" maxlength="63" placeholder="Enter demo password"></label>
+      <p class="setup-error" role="alert"></p>
+      <button class="phone-primary connect">Connect</button>
+     </div>
+     <div class="phone-step" data-phone="checks" hidden aria-live="polite">
+      <h2 class="check-title"></h2>
+      <p class="check-message"></p>
+      <dl class="phone-checks"></dl>
+      <button class="phone-primary retry">Try again</button>
+      <button class="done">Done</button>
+     </div>
+     <div class="phone-step" data-phone="review" hidden>
+      <h2 class="review-title">Review equipment</h2>
+      <p class="review-intro"></p>
+      <div class="panel-list"></div>
+      <p class="name-hint">Pentair names stay unchanged.</p>
+      <p class="name-error" role="alert"></p>
+      <button class="phone-primary confirm-site">Confirm equipment</button>
+     </div>
+    </div>
+   </div>
+   <div class="phone-caption">Simulated phone · No camera or Wi-Fi access</div>
+  </aside>
  </div>
 </section>
 <section id="history" hidden>

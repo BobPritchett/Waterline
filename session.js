@@ -1,51 +1,109 @@
 // Isolated demo model. No I/O, timers, browser storage or controller commands.
 // Time is in simulated minutes. Pool and Pool Spa share one source.
 class DialSession {
- constructor(start=Date.now(),colors=['Blue','Blue','White']){
+ // A controller's wiring determines the behavior. Names are local display aliases.
+ // Simulated SYSTEM.PROPNAME values, independent of the BODY.SNAME labels.
+ static layouts={
+  home:{label:'Pool + two spas (default)',panels:{
+   A:{kind:'shared',PROPNAME:'Pool'},B:{kind:'therapy',PROPNAME:'Master spa'}}},
+  shared:{label:'Pool + attached spa',panels:{A:{kind:'shared',PROPNAME:'Garden pool'}}},
+  pool:{label:'Pool only',panels:{A:{kind:'pool',PROPNAME:'Courtyard pool'}}},
+  spa:{label:'Standalone spa',panels:{B:{kind:'therapy',PROPNAME:'Cedar spa'}}},
+  estate:{label:'Two pools + attached spa',panels:{
+   A:{kind:'shared',PROPNAME:'Main pool'},B:{kind:'pool',PROPNAME:'Lap pool'}}}
+ };
+ static dialName(property,role,used){
+  const title=(property||'').trim().replace(/\s+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase());
+  const base=role==='attached'?'Pool Spa':role==='therapy'?'Spa':'Pool';
+  let name=title&&role==='attached'?title+' Spa':title;
+  if(!name||name.length>16||used.has(name.toUpperCase()))name=base;
+  for(let n=2;used.has(name.toUpperCase());n++)name=base+' '+n;
+  used.add(name.toUpperCase());
+  return name;
+ }
+ static presets={
+  pool:['Pool','Main Pool','Front Pool','Rear Pool','Guest Pool','Lap Pool','Indoor Pool','Outdoor Pool'],
+  spa:['Spa','Pool Spa','Master Spa','Primary Spa','Front Spa','Rear Spa','Guest Spa','Indoor Spa','Outdoor Spa']
+ };
+ constructor(start=Date.now(),colors=[],installation='home'){
   this.now=0;
-  this.names=['Pool','Pool Spa','Master Spa'];
-  this.defaults=[89,104,104];
-  this.bodies=this.names.map((name,i)=>({name,temp:[86,94,95][i],target:this.defaults[i],
-   originalLight:colors[i],light:colors[i],on:i===0, jets:false,jetsOff:false,airRequested:false,
-   get blower(){return this.jets&&this.airRequested},
-   get jetStart(){return this.target-2},
-   end:null,rate:[0.03,0.36,0.42][i]}));
-  this.events=[];
+  this.installation=installation;
+  const layout=DialSession.layouts[installation];
+  this.bodies=[];
+  const used=new Set(['SETTINGS','HELP']);
+  this.controllers=Object.entries(layout.panels).map(([id,{kind,PROPNAME}],index)=>{
+   const roles=kind==='shared'?['pool','attached']:[kind];
+   const ids=roles.map(role=>{
+    const i=this.bodies.length;
+    const spa=role!=='pool',therapy=role==='therapy';
+    const name=DialSession.dialName(PROPNAME,role,used);
+    const color=colors[i]??(therapy?'White':'Blue');
+    // Simulated BODY.SNAME values remain separate from editable dial names.
+    const panelNames=therapy?['Filtration','Therapy']:[spa?'Spa':index?'Lap Pool':'Pool'];
+    this.bodies.push({name,defaultName:name,panelNames,role,spa,therapy,controller:index,temp:therapy?95:spa?94:index?82:86,
+     target:spa?104:89,originalLight:color,light:color,on:false,jets:false,jetsOff:false,airRequested:false,
+     get blower(){return this.jets&&this.airRequested},
+     get jetStart(){return this.target-4},
+     rate:therapy?0.42:spa?0.36:0.03});
+    return i;
+   });
+   return {id,kind,ids,propertyName:PROPNAME,
+    type:{shared:'Pool + attached spa',therapy:'Standalone spa',pool:'Pool only'}[kind]};
+  });
+  this.defaults=this.bodies.map(b=>b.target);
+  this.order=this.bodies.map((_,i)=>i).reverse();
+  this.therapy=this.bodies.findIndex(b=>b.therapy);
   // Three days of clearly labelled synthetic history for trying the wheel.
   this.startMinute=Math.floor(start/60000);
-  this.resets=0;
-  this.nextReset=this.nextThree();
+  // A schedule can circulate water without a manual heat request.
+  this.master={filtrationHeat:false,therapyHeat:false,scheduled:true};
+  // Fictional profiles stand in for phone provisioning. No secrets or I/O.
+  this.networks=[
+   {name:'Home',joined:true,ids:['A','B']},
+   {name:'Garden',joined:true,ids:['A','B']},
+   {name:'Terrace',joined:true,ids:['A']},
+   {name:'Studio',joined:true,ids:['B']},
+   {name:'Guest',joined:true,ids:[]},
+   {name:'Cabin',joined:false,ids:[]}
+  ];
+  this.savedNetwork=this.networks[0];
   this.samples=[];
   for(let j=-3*1440;j<0;j++){
    const cycle=2*Math.PI*j/1440;
    this.samples.push([this.startMinute+j,Math.round(70+8*Math.sin(cycle)),
-    Math.round(86+3*Math.sin(cycle)),Math.round(94+6*Math.sin(cycle*2)),
-    Math.round(95+7*Math.sin(cycle*2))]);
+    ...this.bodies.map(b=>Math.round(b.temp+(b.therapy?7:b.spa?6:3)*Math.sin(cycle*(b.spa?2:1))))]);
   }
   this.record();
-  this.log('Pool heat enabled');
  }
- nextThree(){
-  const now=(this.startMinute+this.now)*60000;
-  const d=new Date(now);
-  d.setHours(3,0,0,0);
-  if(d.getTime()<=now)d.setDate(d.getDate()+1);
-  return d.getTime()/60000-this.startMinute;
+ get names(){return this.bodies.map(b=>b.name)}
+ discover(candidate){
+  if(!this.networks.includes(candidate)||!candidate.joined)return [];
+  return this.controllers.filter(panel=>candidate.ids.includes(panel.id));
+ }
+ confirm(candidate,labels){
+  if(this.discover(candidate).length!==this.controllers.length)return 'Check every controller before saving.';
+  const error=this.rename(labels);
+  if(!error)this.savedNetwork=candidate;
+  return error;
+ }
+ rename(labels){
+  if(!Array.isArray(labels)||labels.length!==this.bodies.length)return 'Name each pool and spa.';
+  const names=labels.map(s=>String(s??'').trim().replace(/\s+/g,' '));
+  if(names.some(s=>!s||s.length>16||/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(s)))
+   return 'Use 1 to 16 characters for each name.';
+  const keys=names.map(s=>s.normalize('NFKC').toUpperCase());
+  if(new Set([...keys,'SETTINGS','HELP']).size!==keys.length+2)return 'Use a different name for each dial, including Settings and Help.';
+  names.forEach((name,i)=>this.bodies[i].name=name);
+  return '';
+ }
+ get masterMode(){
+  const b=this.bodies[this.therapy];
+  if(!b)return 'Unavailable';
+  return b.on?(b.jets?'Therapy':'Filtration'):this.master.scheduled?'Scheduled filter':'Idle';
  }
  setColor(i,color){
   const b=this.bodies[i];
   b.light=color||b.originalLight;
-  this.log(b.name+' light · '+b.light);
- }
- resetOverrides(){
-  // Preserve observations and sensor readings. Only the overrides expire.
-  this.bodies.forEach((b,i)=>{
-   b.on=i===0; this.clearSpa(b);
-   b.target=this.defaults[i]; b.light=b.originalLight;
-  });
-  this.resets++;
-  this.nextReset=this.nextThree();
-  this.log('3 AM · original lights and pool settings restored');
  }
  record(){
   const minute=this.startMinute+Math.floor(this.now);
@@ -53,11 +111,11 @@ class DialSession {
   this.samples.push([minute,air,...this.bodies.map(b=>Math.floor(b.temp+1e-7))]);
   if(this.samples.length>10080)this.samples.splice(0,1440);
  }
- log(text){
-  this.events.unshift({minute:Math.floor(this.now),text});
-  this.events.length=Math.min(6,this.events.length);
+ attachedSpa(i){
+  const b=this.bodies[i];
+  return this.controllers[b.controller].ids.find(j=>this.bodies[j].role==='attached');
  }
- paused(i){return i===0&&this.bodies[1].on}
+ paused(i){return !this.bodies[i].spa&&!!this.bodies[this.attachedSpa(i)]?.on}
  phase(i){
   const b=this.bodies[i];
   if(this.paused(i))return 'paused';
@@ -65,79 +123,76 @@ class DialSession {
  }
  clearSpa(b){
   b.jets=b.jetsOff=b.airRequested=false;
-  b.end=null;
  }
  toggleJets(i){
   const b=this.bodies[i];
-  if(!i||!b.on)return;
+  if(!b.therapy||!b.on)return;
   b.jets=!b.jets;
+  if(b.jets)this.master.therapyHeat=true;
   // Cancel an early start back to automatic. At the threshold, respect manual off.
   b.jetsOff=!b.jets&&b.temp>=b.jetStart-1e-8;
-  this.log(b.name+' · '+(b.jets?(b.blower?'jets and air on':'jets on'):b.jetsOff?'jets off':'jets back to automatic'));
  }
  checkJets(i){
   const b=this.bodies[i];
-  if(i&&b.on&&!b.jets&&!b.jetsOff&&b.temp>=b.jetStart-1e-8){
-   b.jets=true;
-   this.log(b.name+(b.blower?' · jets and air on at ':' · jets on at ')+Math.floor(b.temp+1e-7)+'°');
+  if(b.therapy&&b.on&&!b.jets&&!b.jetsOff&&b.temp>=b.jetStart-1e-8){
+   b.jets=true;this.master.therapyHeat=true;
   }
  }
- toggle(i,timeout=false){
+ toggle(i){
   const b=this.bodies[i];
   if(this.paused(i))return;
   b.on=!b.on;
-  if(b.on){
-   b.end=i?this.now+120:null;
-   this.log(i===1?'Pool Spa on · pool paused':b.name+' heat enabled');
-   this.checkJets(i);
-  }else{
-   this.clearSpa(b);b.target=this.defaults[i];
-   this.log(b.name+(timeout?' timed out':' off')+(i===1?' · pool restored':''));
-  }
+  b.target=this.defaults[i];
+  this.clearSpa(b);
+  if(b.therapy){
+   this.master.filtrationHeat=b.on;
+   this.master.therapyHeat=false;
+   if(b.on)this.checkJets(i);
+  }else if(b.spa)b.jets=b.on;
  }
  blow(i){
   const b=this.bodies[i];
-  if(!i||!b.on)return;
+  if(!b.spa||!b.on)return;
   b.airRequested=!b.airRequested;
-  this.log(b.name+' · air '+(b.blower?'on':b.airRequested?'queued for jets':'off'));
  }
  adjust(i,value){
-  if(this.paused(i)||!Number.isFinite(value))return;
+  if(!this.bodies[i].on||this.paused(i)||!Number.isFinite(value))return;
   const b=this.bodies[i];
   b.target=Math.min(104,Math.max(40,Math.round(value)));
-  this.log(b.name+' target · '+b.target+'°F');
+
   this.checkJets(i);
  }
  advance(minutes){
   if(!Number.isFinite(minutes)||minutes<=0)return;
   const finish=this.now+minutes;
-  if(minutes>10200){this.advance(180);this.now=Math.floor(finish)-10079;
-   if(this.now>=this.nextReset)this.resetOverrides();
-   this.samples=[];this.record()}
-  // Split long time jumps at every target and shutoff, for both spas.
+  // Bound work after a long-suspended tab. No automatic session cutoff.
+  if(minutes>20160){
+   this.advance(10080);
+   this.now=Math.floor(finish)-10079;
+   this.samples=[];this.record();
+  }
   while(this.now<finish){
    let next=Math.min(finish,Math.floor(this.now)+1);
    this.bodies.forEach((b,i)=>{
-    if(b.end!==null)next=Math.min(next,b.end);
-    if(i&&b.on&&!b.jets&&!b.jetsOff&&b.temp<b.jetStart)next=Math.min(next,this.now+(b.jetStart-b.temp)/b.rate);
+    if(b.therapy&&b.on&&!b.jets&&!b.jetsOff&&b.temp<b.jetStart)next=Math.min(next,this.now+(b.jetStart-b.temp)/b.rate);
     if(this.phase(i)==='warming')next=Math.min(next,this.now+(b.target-b.temp)/b.rate);
    });
    const dt=next-this.now;
    this.bodies.forEach((b,i)=>{
+    if(this.phase(i)==='off'){
+     const ambient=b.therapy?82:b.spa?80:78;
+     if(b.temp>ambient)b.temp=Math.max(ambient,b.temp-dt*(b.spa?0.04:0.01));
+    }
     // On a reduced setpoint the water cools passively before maintenance.
-    if(this.phase(i)==='ready'&&b.temp>b.target)b.temp=Math.max(b.target,b.temp-dt*(i?0.04:0.01));
+    if(this.phase(i)==='ready'&&b.temp>b.target)b.temp=Math.max(b.target,b.temp-dt*(b.spa?0.04:0.01));
     if(this.phase(i)==='warming'){
      b.temp+=dt*b.rate;
      if(b.temp>=b.target-1e-8)b.temp=b.target;
     }
    });
    this.now=next;
-   if(this.now>=this.nextReset)this.resetOverrides();
    if(Number.isInteger(next))this.record();
-   this.bodies.forEach((b,i)=>{
-    if(b.end!==null&&this.now>=b.end)this.toggle(i,true);
-    else this.checkJets(i);
-   });
+   if(this.therapy>=0)this.checkJets(this.therapy);
   }
  }
 }

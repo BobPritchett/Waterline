@@ -1,5 +1,9 @@
 # Installation data, secrets and overrides
 /local/
+# Device-specific instructions and commissioning notes, even at the root
+/DEVICE_PROMPT.md
+SITE.md
+COMMISSIONING.md
 *.local.*
 *.local
 panels.json
@@ -19,6 +23,7 @@ sdkconfig.old
 *.db
 *.db-*
 *.csv
+!/firmware/partitions.csv
 *.log
 *.log.*
 *.jsonl

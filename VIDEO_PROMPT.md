@@ -4,9 +4,9 @@ Create a polished, **45–60 second product demonstration video** of Waterline, 
 
 ## Source material
 
-The working project is in `C:\Code\Waterline`.
+Work from the root of the Waterline checkout.
 
-- Open `Waterline-demo.html` for the fully interactive offline simulator.
+- Run `python build_demo.py` and open `Waterline-demo.html` for the fully interactive offline simulator.
 - Read `README.md` and `ELECROW.md` to understand the functionality.
 - Review `dial.js` and `session.js` for the rendering and simulation logic.
 
@@ -110,7 +110,7 @@ Include a discreet “Interactive prototype” designation so the video accurate
 
 ## Deliverables
 
-Produce the finished MP4 video, a high-quality poster frame and the reusable video-generation source files. Keep the production files in `C:\Temp\Waterline-Video`.
+Produce the finished MP4 video, a high-quality poster frame and the reusable video-generation source files. Keep the production files in a separate temporary project folder outside the checkout.
 
 Render and inspect the finished video before delivery. Ensure captions are legible, interactions are accurate, animation is smooth, temperatures are consistent and the ambient lighting matches the display throughout.
 
