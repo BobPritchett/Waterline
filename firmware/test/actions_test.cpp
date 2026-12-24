@@ -8,7 +8,7 @@
 
 using namespace waterline;
 using IPAddress=uint32_t;
-enum class Dispatch { Blocked, NoChange, Sent, Uncertain };
+enum class Dispatch { Blocked, NoChange, Sent, Uncertain, Rejected };
 static std::atomic<bool> simulating{false}, submitting{false};
 static std::atomic<uint32_t> epoch{1};
 static uint32_t now=100,writeEpoch=1;
@@ -21,7 +21,6 @@ static struct {bool isConnected(){return true;}} WiFi;
 static bool allowed(){return writeEpoch==epoch.load() && !simulating.load();}
 static int identify(int,const char* id){return strcmp(id,"master")==0?1:0;}
 static int layoutHint(const Panel& p){return identify(0,p.identity);}
-static void strlcpy(char* dst,const char* src,size_t n){snprintf(dst,n,"%s",src);}
 
 struct Fixture {
     Model state;
@@ -31,19 +30,22 @@ struct Fixture {
     int pendingRole=-1;
     struct {int site=0;} saved;
     uint32_t pollAt=0;
-    bool loseAck=false, interrupt=false, externalTarget=false, scheduled=false;
+    bool loseAck=false, reject=false, interrupt=false, externalTarget=false, scheduled=false;
+    uint32_t latency=0;
     void publish(){}
     PanelResult readPanel(IPAddress ip,Panel& p){
         p=wire[ip-1];
         return PanelResult::Ok;
     }
-    Dispatch sendStep(IPAddress ip,const Panel& expected,Intent i,uint32_t,bool automatic,
+    Dispatch sendStep(IPAddress ip,const Panel& expected,Intent i,uint32_t began,bool automatic,
                       Change& c,bool(*permit)()){
         Panel& p=wire[ip-1];
-        if(!permit() || !sameState(expected,p,i.view,i.action) ||
+        delay(latency);
+        if(millis()-began>15000 || !permit() || !sameState(expected,p,i.view,i.action) ||
            (automatic && i.action==Control::JetsOn && !readyForJets(p,int(expected.body[0].target))))
             return Dispatch::Blocked;
         c=nextChange(p,i);
+        if(reject)return Dispatch::Rejected;
         Body& b=p.body[c.index];
         switch(c.step){
             case Step::Body:
@@ -117,6 +119,7 @@ int main(){
     assert(t.sent.size()==5 && p.blowerOn && !t.state.airQueued);
     const Intent stop{A::Stop,2};
     t.scheduled=true;
+    t.latency=5400; // Four verified stages together exceed the old shared budget.
     t.perform(stop);
     assert(t.sent.size()==9 && !p.body[1].active && !p.blowerOn && p.body[0].active &&
            !p.body[0].enabled && !p.body[1].enabled && t.state.controlResult==1 &&
@@ -213,6 +216,26 @@ int main(){
     uncertain.wire[1].lights[1]=lamp;
     uncertain.loseAck=true;uncertain.tick();uncertain.perform({A::Color,2,3});
     assert(uncertain.sent.size()==1 && uncertain.state.controlResult==2);
+
+    Fixture accessories;
+    auto& light=accessories.wire[1].lights[1];
+    light.known=light.on=true;light.color=3;
+    accessories.tick();accessories.perform(start);accessories.perform(air);
+    accessories.loseAck=true;
+    accessories.perform({A::Color,2,0});
+    assert(accessories.state.controlResult==1 && accessories.state.canRestore[2] &&
+           accessories.state.restoreColor[2]==3 && accessories.state.warming && accessories.state.airQueued);
+    accessories.reject=true;
+    accessories.perform({A::Color,2,1});
+    assert(accessories.state.controlResult==2 && accessories.state.warming && accessories.state.airQueued);
+    accessories.reject=accessories.loseAck=false;
+    accessories.wire[1].body[0].temp=100;
+    accessories.tick();
+    assert(accessories.wire[1].body[1].active && accessories.state.airQueued);
+    accessories.wire[1].spaFlow=true;
+    accessories.reject=true;accessories.tick();
+    accessories.reject=false;accessories.tick();
+    assert(!accessories.state.airQueued && !accessories.wire[1].blowerOn);
 
     Fixture estate;
     auto& pool=estate.wire[1];

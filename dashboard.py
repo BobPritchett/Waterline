@@ -64,6 +64,7 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.headers.get('Sec-Fetch-Site') in ('cross-site','same-site'):
             return self.send_error(403)
+        archive_failed = False
         if self.path == '/api/status':
             self.server.last_view = time.monotonic()
             panels = list(self.server.workers.map(Monitor.get, self.server.monitors))
@@ -73,9 +74,11 @@ class Dashboard(BaseHTTPRequestHandler):
             body = json.dumps([dict(p, recorded=now) for p in panels]).encode()
             mime = 'application/json'
         elif self.path == '/history.csv':
-            body, mime = recorder.export(), 'text/csv'
+            rows, archive_failed = recorder.session.history(30)
+            body, mime = recorder.export(rows), 'text/csv'
         elif self.path == '/api/history':
-            body = json.dumps(recorder.session.rows(),separators=(',',':')).encode()
+            rows, archive_failed = recorder.session.history()
+            body = json.dumps(rows,separators=(',',':')).encode()
             mime = 'application/json'
         elif self.path in FILES:
             if self.path == '/':
@@ -85,8 +88,11 @@ class Dashboard(BaseHTTPRequestHandler):
         else:
             return self.send_error(404)
         self.send_response(200)
+        if archive_failed:
+            self.send_header('X-Waterline-Archive','unavailable')
         if self.path == '/history.csv':
-            self.send_header('Content-Disposition','attachment; filename="Waterline-history.csv"')
+            suffix = 'session' if archive_failed else 'history'
+            self.send_header('Content-Disposition',f'attachment; filename="Waterline-{suffix}.csv"')
         self.send_header('Content-Type',mime+'; charset=utf-8')
         self.send_header('Content-Length',str(len(body)))
         self.send_header('Cache-Control','no-store')

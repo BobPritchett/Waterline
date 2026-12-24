@@ -62,9 +62,13 @@ int main() {
   assert(master.jets && master.blower() && master.therapyHeat);
   d.jets(2);
   d.advance(20 * minute);
-  assert(!master.jets && master.jetsOff && master.air && !master.blower());
+  assert(!master.jets && master.jetsOff && !master.air && !master.blower());
   assert(master.therapyHeat && master.wholeDegrees() == 104);
+  d.air(2);
+  assert(!master.air); // No automatic jets pending after manual stop.
   d.jets(2);
+  assert(!master.blower());
+  d.air(2);
   assert(master.blower());
   d.toggle(2);
   assert(!master.on && !master.jets && !master.jetsOff && !master.air && !master.therapyHeat);
@@ -80,7 +84,9 @@ int main() {
   d.air(2);
   assert(master.blower());
   d.jets(2);
-  assert(!master.jets && !master.jetsOff && !master.blower() && master.air);
+  assert(!master.jets && !master.jetsOff && !master.blower() && !master.air);
+  d.air(2);
+  assert(master.air && !master.blower()); // Still warming, can explicitly requeue.
   d.adjust(2, 100);
   assert(!master.jets);
   d.adjust(2, 99);

@@ -16,9 +16,15 @@ function node(selector){
  });
  return nodes.get(selector);
 }
-let now=0,frame;
+let now=0,frame,wall=new Date(2026,4,1,12).getTime(),midnights=0;
 const env=vm.createContext({
- Option:class {},DialSession:require('./session.js'),matchMedia:()=>({matches:true}),
+ Option:class {},DialSession:class extends require('./session.js'){
+  constructor(start=wall,...args){super(start,...args)}
+ },matchMedia:()=>({matches:true}),
+ Date:class extends Date{
+  static now(){return wall}
+  setHours(...args){midnights++;return super.setHours(...args)}
+ },
  document:{querySelector:node},performance:{now:()=>now},requestAnimationFrame:f=>frame=f
 });
 vm.runInContext(fs.readFileSync(__dirname+'/dial.js','utf8')+'\ndial.sync([]);',env);
@@ -34,6 +40,11 @@ function tap(x,y,delay=0){
  const e={pointerId:1,button:0,clientX:x,clientY:y};
  knob.onpointerdown(e);now+=delay;knob.onpointerup(e);
 }
+wait(40000);assert.equal(node('#knob .push').textContent,'Wake display');
+press();check(/^Master Spa, Off$/);assert.equal(glass.style.filter,'brightness(100%)');
+wait(40000);tap(120,187);check(/^Master Spa, Off$/);
+wait(40000);turn(1);check(/^Master Spa, Off$/);
+wait(120000);press();check(/^Master Spa, Off$/);
 tap(120,100);tap(120,146,750);check(/^Master Spa, Off$/);
 tap(120,187);turn(-10);check(/colors, Off/);
 tap(120,110);check(/colors, Off/);
@@ -47,6 +58,14 @@ press();turn(-2);check(/^Help, Back/);tap(120,68);check(/^Master Spa/);
 turn(-1);press();turn(60);check(/Back$/);tap(120,172);check(/^Master Spa/);
 turn(-2);press();turn(12);check(/settings, Back/);
 turn(-12);check(/settings, Daily log/);press();
+// Entering the log groups once per local day. At 300x speed, refreshes
+// append new minutes without reformatting the existing three days.
+assert.equal(midnights,4);
+node('#knob .speed').onchange({target:{value:'300'}});
+for(let j=0;j<10;j++){wall+=500;wait(500)}
+assert.equal(midnights,4);
+wall+=144000;wait(500);assert.equal(midnights,5);
+node('#knob .speed').onchange({target:{value:'1'}});
 turn(-1);turn(-8);turn(10);
 assert(dates.some(([t,x])=>t==='‹'&&x<120));
 assert(dates.some(([t,x])=>t==='›'&&x>120));
@@ -63,6 +82,7 @@ wait(10000);tap(81,163);wait(6000);check(/^Pool Spa, .*air on/);
 wait(9000);check(/^Master Spa/);
 press();wait(15000);check(/^Pool Spa/);
 press();turn(1);press();wait(30000);assert.equal(glass.style.filter,'brightness(38%)');
+press();check(/^Pool, .*89°/);
 turn(2);press();wait(15000);check(/^Pool, .*89°/);
 // The light selection survives a spa stop. The base only follows applied
 // programs on a running spa, independently of heating and color preview.
@@ -156,6 +176,9 @@ discover('shared');click('confirm-site');check(/^Garden Pool Spa/);turn(1);check
 turn(1);check(/^Settings/);
 discover('spa');enter('alias-0','Rear Spa');click('confirm-site');check(/^Rear Spa/);
 press();tap(81,163);check(/air queued/);click('near');check(/Jets on, air on/);
+tap(43,88);check(/Jets off$/);assert.equal(field('airButton').disabled,true);
+tap(81,163);check(/Jets off$/);
+tap(43,88);check(/Jets on$/);assert.equal(field('airButton').disabled,false);
 discover('estate');click('confirm-site');check(/^Lap Pool/);
 press();turn(1);press();turn(1);check(/^Main Pool, Spa priority/);turn(-2);check(/^Lap Pool, .*89°/);
 discover('home');click('confirm-site');check(/^Primary Spa, .*Jets start/);

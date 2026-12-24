@@ -8,7 +8,7 @@
 // the role binding, status and sample timestamp after checking the identity.
 PanelResult readPanel(IPAddress ip, Panel& out);
 
-enum class Dispatch { Blocked, NoChange, Sent, Uncertain };
+enum class Dispatch { Blocked, NoChange, Sent, Uncertain, Rejected };
 Dispatch sendStep(IPAddress ip,const Panel& expected,Intent intent,uint32_t began,
                   bool automatic,waterline::Change& change,bool (*allowed)());
 

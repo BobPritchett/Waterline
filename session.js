@@ -12,8 +12,12 @@ class DialSession {
   estate:{label:'Two pools + attached spa',panels:{
    A:{kind:'shared',PROPNAME:'Main pool'},B:{kind:'pool',PROPNAME:'Lap pool'}}}
  };
+ static cleanName(value){
+  const text=String(value??'');
+  return /[^\x20-\x7e]/.test(text)?'':text.trim().replace(/ +/g,' ');
+ }
  static dialName(property,role,used){
-  const title=(property||'').trim().replace(/\s+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase());
+  const title=DialSession.cleanName(property).replace(/(^| )[a-z]/g,c=>c.toUpperCase());
   const base=role==='attached'?'Pool Spa':role==='therapy'?'Spa':'Pool';
   let name=title&&role==='attached'?title+' Spa':title;
   if(!name||name.length>16||used.has(name.toUpperCase()))name=base;
@@ -88,10 +92,9 @@ class DialSession {
  }
  rename(labels){
   if(!Array.isArray(labels)||labels.length!==this.bodies.length)return 'Name each pool and spa.';
-  const names=labels.map(s=>String(s??'').trim().replace(/\s+/g,' '));
-  if(names.some(s=>!s||s.length>16||/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(s)))
-   return 'Use 1 to 16 characters for each name.';
-  const keys=names.map(s=>s.normalize('NFKC').toUpperCase());
+  const names=labels.map(DialSession.cleanName);
+  if(names.some(s=>!s||s.length>16))return 'Use 1 to 16 printable ASCII characters per name.';
+  const keys=names.map(s=>s.toUpperCase());
   if(new Set([...keys,'SETTINGS','HELP']).size!==keys.length+2)return 'Use a different name for each dial, including Settings and Help.';
   names.forEach((name,i)=>this.bodies[i].name=name);
   return '';
@@ -129,6 +132,7 @@ class DialSession {
   if(!b.therapy||!b.on)return;
   b.jets=!b.jets;
   if(b.jets)this.master.therapyHeat=true;
+  else b.airRequested=false;
   // Cancel an early start back to automatic. At the threshold, respect manual off.
   b.jetsOff=!b.jets&&b.temp>=b.jetStart-1e-8;
  }
@@ -152,7 +156,8 @@ class DialSession {
  }
  blow(i){
   const b=this.bodies[i];
-  if(!b.spa||!b.on)return;
+  // Demo flow starts with the jets. The only wait is for automatic Therapy.
+  if(!b.spa||!b.on||(!b.jets&&(!b.therapy||b.jetsOff)))return;
   b.airRequested=!b.airRequested;
  }
  adjust(i,value){

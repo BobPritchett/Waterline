@@ -1,4 +1,5 @@
 """The only device I/O for Waterline. No generic request or mutation API."""
+import codecs
 import json
 import re
 import socket
@@ -89,30 +90,61 @@ def inventory(rows):
         raise ValueError('Missing body inventory')
     return devices
 
-def _read(sock, items, deadline):
+def _matching_message(buffer, message_id):
+    """Consume complete JSON values and leave any partial reply for the next read."""
+    decoder = json.JSONDecoder()
+    while buffer:
+        newline = buffer.find(b'\n')
+        line = buffer if newline < 0 else buffer[:newline]
+        try:
+            # The next message may end halfway through a multibyte character.
+            text, _ = codecs.utf_8_decode(line, 'strict', newline >= 0)
+        except UnicodeDecodeError as error:
+            text = line[:error.start].decode('utf-8')
+        start = 0
+        while start < len(text):
+            if text[start].isspace():
+                start += 1
+                continue
+            try:
+                msg, end = decoder.raw_decode(text, start)
+            except (ValueError, RecursionError):
+                break
+            if isinstance(msg, dict) and msg.get('messageID') == message_id:
+                del buffer[:len(text[:end].encode('utf-8'))]
+                return msg
+            start = end
+        if newline < 0:
+            del buffer[:len(text[:start].encode('utf-8'))]
+            return
+        # Only discard through a known frame boundary.
+        del buffer[:newline+1]
+
+def _read(sock, items, deadline, buffer=None):
     # Construct the entire packet here. No browser values reach this function.
     message_id = str(uuid.uuid4())
     request = {'command':'GetParamList', 'messageID':message_id, 'condition':'',
                'objectList':[{'objnam':k,'keys':fields.split()} for k,fields in items]}
     sock.sendall(json.dumps(request,separators=(',',':')).encode('ascii') + b'\r\n')
-    data = b''
-    for _ in range(256):
-        sock.settimeout(max(0.01, deadline - time.monotonic()))
-        chunk = sock.recv(32768)
-        if not chunk or len(data) > 512000 or time.monotonic() > deadline:
-            raise OSError('Incomplete reply')
-        data += chunk
-        while data.strip():
-            try:
-                msg, end = json.JSONDecoder().raw_decode(data.decode().lstrip())
-            except ValueError:
-                break  # TCP can fragment JSON, even inside a UTF-8 character
-            data = data.decode().lstrip()[end:].encode()
-            if msg.get('messageID') != message_id:
-                continue
-            if msg.get('command') != 'SendParamList' or str(msg.get('response')) != '200':
+    if buffer is None:
+        buffer = bytearray()
+    budget = 512000 - len(buffer)
+    for attempt in range(257):
+        msg = _matching_message(buffer, message_id)
+        if msg is not None:
+            if (msg.get('command') != 'SendParamList' or str(msg.get('response')) != '200'
+                    or not isinstance(msg.get('objectList'), list)):
                 raise ValueError('Unexpected reply')
             return msg['objectList']
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or budget <= 0 or attempt == 256:
+            break
+        sock.settimeout(remaining)
+        chunk = sock.recv(min(32768, budget))
+        if not chunk or len(chunk) > budget or time.monotonic() > deadline:
+            raise OSError('Incomplete reply')
+        buffer.extend(chunk)
+        budget -= len(chunk)
     raise OSError('No matching reply')
 
 class Reader:
@@ -124,8 +156,9 @@ class Reader:
     def snapshot(self):
         deadline = time.monotonic()+9
         with socket.create_connection((self.panel.host,6681),timeout=3) as sock:
+            buffer = bytearray()  # Preserve over-read bytes only on this connection.
             if not self.devices or time.monotonic()-self.discovered > 600:
-                self.devices = inventory(_read(sock, [('ALL','OBJTYP SUBTYP')], deadline))
+                self.devices = inventory(_read(sock, [('ALL','OBJTYP SUBTYP')], deadline, buffer))
                 self.discovered = time.monotonic()
             objects = {}
             fields = [(key, FIELDS[kind]) for key,(kind,_) in self.devices.items()]
@@ -133,7 +166,7 @@ class Reader:
             for i in range(0,len(fields),10):
                 batch = fields[i:i+10]
                 allowed = dict(batch)
-                for row in _read(sock,batch,deadline):
+                for row in _read(sock,batch,deadline,buffer):
                     key = row['objnam']
                     if key not in allowed:
                         continue

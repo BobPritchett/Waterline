@@ -65,7 +65,7 @@ Dispatch issue(Transport& transport,const Panel& p,const Change& change){
         auto code=obj["response"];
         if(same(field(obj,"response"),"200") || (code.is<int>() && code.as<int>()==200))
             return Dispatch::Sent;
-        break;
+        return Dispatch::Rejected;
     }
     return Dispatch::Uncertain;
 }

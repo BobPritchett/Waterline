@@ -71,12 +71,14 @@ void Demo::jets(int i) {
   if (i != therapy || !b.on) return;
   b.jets = !b.jets;
   if (b.jets) b.therapyHeat = true;
+  else b.air = false;
   b.jetsOff = !b.jets && b.wholeDegrees() >= b.jetStart();
 }
 
 void Demo::air(int i) {
   auto& b = body[i];
-  if (i && b.on) b.air = !b.air;
+  // Demo flow starts with the jets. Only automatic Therapy can queue Air.
+  if (b.on && (b.jets || (i == therapy && !b.jetsOff))) b.air = !b.air;
 }
 
 bool Demo::advance(uint64_t elapsed) {

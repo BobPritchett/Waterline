@@ -36,7 +36,7 @@ bool loadConfig(Preferences& p,Config& c){
     c.login=old.login;c.site=old.site;strcpy(c.zone,old.zone);
     return true;
 }
-enum Action { Start, Stop, Retry, Configure, Operate, Cancel, Rename, EditNames, Commit };
+enum Action { Start, Stop, Retry, Configure, Operate, Rename, EditNames, Commit };
 struct Request {
     Action action; Config config; int role=-1;
     char name[33]{};
@@ -45,7 +45,7 @@ struct Request {
 };
 std::atomic<bool> submitting{false},simulating{false};
 std::atomic<uint32_t> epoch{0};
-std::atomic<bool> closing{false};
+std::atomic<bool> closing{false},forgetRequested{false};
 uint32_t writeEpoch=0;
 bool allowed(){
     return WiFi.isConnected() && !simulating.load() && epoch.load()==writeEpoch;
@@ -72,6 +72,22 @@ int identify(const Site& site, const char* id){
 }
 bool legalLogin(size_t ssid,size_t key){
     return ssid && ssid<=32 && key>=8 && key<=63;
+}
+// USB can refresh a known installation, never silently rebind it. A new
+// device gets the initial layout from the paired commissioning tool.
+bool usbProfile(const Config& current,const Config& input,Config& next){
+    next=input;
+    if(!current.site.id[0][0]&&!current.site.id[1][0])return true;
+    next=current;
+    next.login=input.login;
+    strcpy(next.zone,input.zone);
+    for(int role=0;role<2;role++){
+        if(!(current.mask&(role?4:1)))continue;
+        int pos=identify(input.site,current.site.id[role]);
+        if(pos<0)return false;
+        next.site.ip[role]=input.site.ip[pos];
+    }
+    return true;
 }
 // A name can suggest a role for the owner's review. It never authorizes a binding.
 int layoutHint(const Panel& p){
@@ -134,7 +150,14 @@ bool resolve(Config& cfg,Model& preview,Candidate* list,int count){
     return true;
 }
 bool elapsed(uint32_t now,uint32_t due){return int32_t(now-due)>=0;}
-void send(Action a){Request r{a,{}};xQueueSend(requests,&r,0);}
+// The UI task is the only producer. Reserve a slot for the one physical
+// equipment request and report backpressure for every other submission.
+bool enqueue(Request& r){
+    r.submitted=millis();
+    if(r.action==Operate)return xQueueSendToFront(requests,&r,0)==pdTRUE;
+    return uxQueueSpacesAvailable(requests)>1 && xQueueSend(requests,&r,0)==pdTRUE;
+}
+bool send(Action a){Request r{a,{}};return enqueue(r);}
 
 // A single non-UI task owns the Wi-Fi stack, NVS, setup server and TCP sessions.
 // No discovered host is trusted before its layout is checked on that connection.
@@ -171,7 +194,8 @@ class Worker {
     void startAP(bool namesOnly=false){
         if(state.setup || trying) return;
         ++epoch;
-        forget();closing=false;
+        forget();closing=false;state.usbResult=0;
+        if(connecting){connecting=false;WiFi.disconnect(false,false,250);}
         state.namesOnly=namesOnly;
         // One random WPA2 password per session, verified again on form submission.
         uint32_t seed=esp_random();
@@ -180,7 +204,10 @@ class Worker {
         for(int i=0;i<12;i++) state.code[i]=alphabet[esp_random()&31];
         if(!WiFi.softAP(state.ap,state.code,1,0,1,false,WIFI_AUTH_WPA2_PSK,WIFI_CIPHER_TYPE_CCMP)){
             WiFi.AP.end();
+            state.namesOnly=false;
+            memset(state.code,0,sizeof(state.code));
             status("Setup failed");
+            message("Setup failed");
             return;
         }
         setupUntil=millis()+300000;
@@ -231,18 +258,27 @@ class Worker {
     }
     void failed(){
         bool replacement=trying;
+        if(usbTrial)state.usbResult=2;
         trying=connecting=false;
         trial={};review={};usbTrial=false;
         if(replacement){
             state.reviewing=false;
+            memset(state.reviewNames,0,sizeof(state.reviewNames));
+            if(!saved.login.ssid[0] && state.setup && !closing && !elapsed(millis(),setupUntil)){
+                WiFi.disconnect(false,false,250);
+                status("Setup failed. Retry");
+                offline(); // Keep this AP and its original five-minute deadline.
+                return;
+            }
             if(state.setup)stopAP();
             offline();
-            message("Wi-Fi unchanged");
+            message(saved.login.ssid[0]?"Wi-Fi unchanged":"Setup incomplete");
         }
         WiFi.disconnect();
         retryAt=millis()+backoff;
         backoff=std::min<uint32_t>(backoff*2,120000);
-        status(replacement?"Failed - saved Wi-Fi kept":state.associated?"No IP address":"Wi-Fi unavailable");
+        status(replacement?(saved.login.ssid[0]?"Saved Wi-Fi kept":"Setup incomplete"):
+               state.associated?"No IP address":"Wi-Fi unavailable");
     }
     void commitTrial(bool phone=false){
         if(!trying || !state.reviewing)return;
@@ -250,10 +286,11 @@ class Worker {
             WiFi.SSID()==trial.login.ssid && checkedEpoch==epoch.load() &&
             millis()-checkedAt<300000 && save(trial);
         if(phone){
-            respond(ok?"<p>Equipment confirmed. Your dials are ready.</p>":"<p>Connection changed. Previous network kept.</p>");
+            respond(ok?"<p>Equipment confirmed. Your dials are ready.</p>":"<p>Could not verify this network. No changes saved.</p>");
             delay(250);
         }
         if(!ok){failed();return;}
+        if(usbTrial)state.usbResult=1;
         trying=usbTrial=false;
         stopAP();
         trial={};review={};
@@ -321,7 +358,7 @@ class Worker {
             else onConnected();
         } else if(connecting && elapsed(now,timeout)) failed();
         else if(connecting && joined && !ip) status("Waiting for IP");
-        else if(!online && !connecting && !trying && saved.login.ssid[0] && elapsed(now,retryAt))connect(false);
+        else if(!online && !connecting && !trying && !state.setup && saved.login.ssid[0] && elapsed(now,retryAt))connect(false);
     }
     void browse(){
         if(!mdnsReady) mdnsReady=MDNS.begin("waterline");
@@ -357,6 +394,10 @@ class Worker {
         bool seen[2]{};
         bool required[]={bool(saved.mask&1),bool(saved.mask&4)};
         for(int j=0;j<count;j++){
+            if(uxQueueMessagesWaiting(requests)||forgetRequested.load()){
+                pollAt=millis();
+                return;
+            }
             if(j>=n && (seen[0]||!required[0]) && (seen[1]||!required[1]))break;
             if(!WiFi.isConnected())return;
             uint32_t ip=candidates[j];
@@ -395,19 +436,21 @@ class Worker {
         switch(r.action){
         case Operate:
             writeEpoch=r.generation;
-            if(allowed() && r.generation==state.generation && millis()-r.submitted<6000 &&
+            if(allowed() && r.generation==state.generation && waterline::timely(r.intent.action,millis()-r.submitted) &&
                waterline::sameState(submittedPanel,state.panels[r.intent.view==2],state.extraPool&&r.intent.view==2?0:r.intent.view,r.intent.action))
                 perform(r.intent);
             else {
                 if(r.intent.view==2&&(r.intent.action==Control::Stop||r.intent.action==Control::JetsOff))cancelSession();
-                state.lastView=r.intent.view;state.controlResult=2;message("State changed");
+                state.lastView=r.intent.view;state.controlResult=2;
+                message(r.intent.action==Control::Stop||r.intent.action==Control::JetsOff?"Check Pentair app":"State changed");
             }
             submitting=false;
             publish();
             break;
-        case Cancel:forget();pollAt=millis();break;
-        case Start:startAP();break;
-        case EditNames:startAP(true);break;
+        case Start:case EditNames:
+            if(!simulating.load() && millis()-r.submitted<11000)startAP(r.action==EditNames);
+            else message("Retry setup");
+            break;
         case Commit:commitTrial();break;
         case Rename:{
             int i=r.role;
@@ -425,13 +468,18 @@ class Worker {
             stopAP();
             if(trying)failed();
             else status(online?"Connected + IP":"Setup closed");
+            pollAt=millis();
             break;
         case Retry:
-            if(saved.login.ssid[0]&&!trying)connect(false);
+            if(saved.login.ssid[0]&&!trying&&!state.setup)connect(false);
             break;
         case Configure:
-            if(!trying && state.setup && !state.namesOnly){
-                trial=r.config;usbTrial=true;connect(true);
+            if(!trying && state.setup && !state.namesOnly && !closing){
+                if(!usbProfile(saved,r.config,trial)){
+                    trial={};state.usbResult=2;status("Check equipment");
+                    break;
+                }
+                state.usbResult=0;usbTrial=true;connect(true);
             }
             break;
         }
@@ -451,6 +499,10 @@ public:
         else startAP();
         for(;;){
             Request r{};
+            // Cancellation is independent of queue capacity, including
+            // when a long TCP transaction or Wi-Fi scan is in flight.
+            if(closing.load() && state.setup){Request stop{Stop,{}};handle(stop);}
+            if(forgetRequested.exchange(false)){forget();pollAt=millis();}
             while(xQueueReceive(requests,&r,0))handle(r);
             if(state.setup){
                 state.phoneJoined=WiFi.softAPgetStationNum()>0;
@@ -491,32 +543,33 @@ void syncNetwork(Model& m){
     m.busy |= submitting.load();
 }
 void setSimulating(bool demo){
-    if(simulating.exchange(demo)!=demo){++epoch;send(Cancel);}
+    if(simulating.exchange(demo)!=demo){++epoch;forgetRequested=true;}
 }
-void submitControl(const Model& m,Intent intent){
+bool submitControl(const Model& m,Intent intent){
     if(intent.view<0 || intent.view>2 || intent.action==Control::None ||
-       simulating.load() || !m.present[intent.view] || m.setup || m.busy || !m.hasIP)return;
+       simulating.load() || !m.present[intent.view] || m.setup || m.busy || !m.hasIP)return false;
     const Panel& p=m.panels[intent.view==2];
     if(p.result!=PanelResult::Ok || !p.controllable || millis()-p.sampledMs>45000 ||
-       submitting.exchange(true))return;
+       submitting.exchange(true))return false;
     Request r{Operate,{}};
     r.intent=intent;
     r.generation=m.generation;
-    r.submitted=millis();
     submittedPanel=p;
-    if(!xQueueSend(requests,&r,0))submitting=false;
+    if(enqueue(r))return true;
+    submitting=false;
+    return false;
 }
-void setupWifi(bool open,bool namesOnly){
-    if(!open)closing=true;
-    send(open?(namesOnly?EditNames:Start):Stop);
+bool setupWifi(bool open,bool namesOnly){
+    if(!open){closing=true;return true;}
+    return send(namesOnly?EditNames:Start);
 }
-void renameDial(int view,const char* name){
+bool renameDial(int view,const char* name){
     Request r{Rename,{},view};
     strlcpy(r.name,name,sizeof(r.name));
-    xQueueSend(requests,&r,0);
+    return enqueue(r);
 }
-void confirmTrial(){send(Commit);}
-void reconnectWifi(){send(Retry);}
+bool confirmTrial(){return send(Commit);}
+bool reconnectWifi(){return send(Retry);}
 bool provision(const char* line){
     JsonDocument doc;
     if(deserializeJson(doc,line))return false;
@@ -539,7 +592,7 @@ bool provision(const char* line){
         strcpy(site.id[i],hash);
     }
     if(site.ip[0]==site.ip[1] || identify(site,site.id[0])!=0)return false;
-    return xQueueSend(requests,&r,0)==pdTRUE;
+    return enqueue(r);
 }
 
 #include "../test/discovery.inc"

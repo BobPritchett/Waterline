@@ -10,6 +10,27 @@
 
 namespace {
 
+// Guard the journal against a single bad network-time update. A new clock
+// or a jump has to agree with elapsed device time before we use it.
+struct JournalClock {
+    time_t previous=0;
+    uint32_t checked=0, since=0;
+    bool stable=false;
+    bool accept(time_t utc,uint32_t ms){
+        if(utc<1735689600LL || utc>=4102444800LL){ // 2025 through 2099
+            previous=0;stable=false;
+            return false;
+        }
+        time_t drift=utc-previous-time_t((ms-checked)/1000);
+        if(!previous || drift>2 || drift< -2){
+            since=ms;stable=false;
+        }
+        previous=utc;checked=ms;
+        if(ms-since>=3000)stable=true;
+        return stable;
+    }
+};
+
 bool validTemp(float t) {
     return t >= -50 && t <= 150;
 }
@@ -278,11 +299,17 @@ struct Log {
         return true;
     }
 
-    void advance(uint32_t minute) {
+    bool advance(uint32_t minute) {
+        // A backward correction may discard only uncommitted future rows.
+        bool changed=false;
+        while(pending && minute<at(count-1).utc){
+            --pending;--count;changed=true;
+        }
         if (pending == 2 && minute > at(count-1).utc) {
             if (flash && !flush()) flash = nullptr;
             pending = 0;
         }
+        return changed;
     }
 
     bool capture(uint32_t minute, uint8_t second, int panel, const Panel& p) {
@@ -340,9 +367,14 @@ bool historyWritable() {
 
 int recoveredMinutes() { return recovered; }
 
+bool historyTimeValid(time_t utc,uint32_t ms){
+    static JournalClock clock;
+    return clock.accept(utc,ms);
+}
+
 void updateHistory(Model& model, uint32_t ms, time_t utc) {
     uint32_t minute = utc > 0 ? uint32_t(utc / 60) : 0;
-    if (minute) logbook.advance(minute);
+    if (minute && logbook.advance(minute)) {datesChanged=true;cachedDay=-1;}
     for (int i = 0; i < 2; ++i) {
         Panel& p = model.panels[i];
         if (!trends[i].update(p, ms, i == 1 && !model.extraPool) || !minute) continue;

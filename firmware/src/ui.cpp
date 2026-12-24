@@ -40,6 +40,7 @@ constexpr Palette heatRing = {"", 4, {0xFF4F50, 0xFF5248, 0x318BFF, 0x35BAFF}};
 enum Page { Home, Menu, Help, Colors, Brightness, Speed, Edit, Graph, List,
             Equipment, Rename, Network, ChangeWifi, Diagnostics };
 constexpr int settingsView = 3, helpView = 4;
+constexpr uint32_t transitionMs = 700;
 constexpr int restorePosition = 1 + std::size(lights);
 constexpr int speeds[] = {1, 60, 300};
 constexpr const char* settings[] = {
@@ -58,6 +59,24 @@ struct Binding {
   uint32_t generation;
 };
 
+// A poll can reverse the meaning of a click or tap while the user's hand
+// is moving. Keep each direct control stable for a short reaction interval.
+// A deliberate turn to a different dial starts with its own fresh bindings.
+struct ToggleGuard {
+  Control last = Control::None;
+  uint32_t changedAt = 0;
+  bool changed = false;
+  void observe(Control next, uint32_t now, bool newView) {
+    if (newView) changed=false;
+    else if (last!=next) { changed=true; changedAt=now; }
+    else if (now-changedAt>=transitionMs) changed=false;
+    last=next;
+  }
+  bool accepts(Control action, uint32_t now) const {
+    return action==last && (!changed || now-changedAt>=transitionMs);
+  }
+};
+
 struct State {
   Page page = Home;
   int selected = 2, utility = 0, liveSelection = 2;
@@ -70,6 +89,8 @@ struct State {
   uint32_t lastMs = 0, toastMs = 0, idleSince = 0, idleSlot = 0, returnedAt = 0;
   char toast[36]{};
   Binding binding{};
+  int guardedView = -1;
+  ToggleGuard power, air, jets;
   int view() const { return utility ? utility : selected; }
   void open(Page p, int position = 0) {
     page = p;
@@ -162,6 +183,18 @@ struct LiveView {
   const bool paused = !i && m.present[1] && p.body[1].active;
   const bool on = master ? p.body[1].active || p.body[0].mode == 2 || p.body[1].mode == 2 :
                   spa ? b.active : b.mode == 2;
+
+  Control powerAction() const { return on ? Control::Stop : Control::Start; }
+  Control airAction() const { return queued || p.blowerOn ? Control::AirOff : Control::AirOn; }
+  Control jetsAction() const { return mode ? Control::JetsOff : Control::JetsOn; }
+  void observeActions() const {
+    bool newView=ui.guardedView!=i;
+    ui.guardedView=i;
+    bool usable=ready() && !paused;
+    ui.power.observe(usable ? powerAction() : Control::None,ui.lastMs,newView);
+    ui.air.observe(usable && on && spa ? airAction() : Control::None,ui.lastMs,newView);
+    ui.jets.observe(usable && on && master ? jetsAction() : Control::None,ui.lastMs,newView);
+  }
 
   bool ready() const {
     return online && !ui.demo && !m.setup && !m.busy && m.present[i] &&
@@ -399,6 +432,10 @@ bool idle(const Model& m) {
 
 void sendAction(const LiveView& v, Control action, UiOutput& out, int value=0) {
   if (!v.matches(ui.binding,action)) return ui.notify("Check status");
+  const ToggleGuard* guard = action==Control::Start || action==Control::Stop ? &ui.power :
+      action==Control::AirOn || action==Control::AirOff ? &ui.air :
+      action==Control::JetsOn || action==Control::JetsOff ? &ui.jets : nullptr;
+  if (guard && !guard->accepts(action,ui.lastMs)) return ui.notify("State changed");
   if (!v.allows(action,value)) return ui.notify("Unavailable");
   out.intent={action,v.i,value};
 }
@@ -412,8 +449,7 @@ void press(const Model& m, UiOutput& out) {
       if (ui.utility==helpView) return ui.open(Help);
       if (ui.demo ? ui.sim.paused(i) : v.online && v.paused) return ui.select(1);
       if (ui.demo) return ui.sim.toggle(i);
-      if (v.on) return sendAction(v,Control::Stop,out);
-      return sendAction(v,Control::Start,out,v.spa ? 104 : 89);
+      return sendAction(v,v.powerAction(),out,v.on ? 0 : v.spa ? 104 : 89);
     case Menu: return choose(m);
     case Edit:
       ui.open(Home);
@@ -508,7 +544,7 @@ void touch(const Model& m, int x, int y, UiOutput& out) {
   const bool active=ui.demo ? b.on && !ui.sim.paused(i) : v.on && !v.paused;
   if (active && v.spa && hit(81,163,35,20)) {
     if (ui.demo) return ui.sim.air(i);
-    return sendAction(v,v.queued || v.p.blowerOn ? Control::AirOff : Control::AirOn,out);
+    return sendAction(v,v.airAction(),out);
   }
   if (active ? hit(v.spa ? 158 : 120,163,39,20) : hit(120,187,44,18)) {
     if (!ui.demo && (!v.matches(ui.binding,Control::Color) || !v.light.known))
@@ -517,7 +553,7 @@ void touch(const Model& m, int x, int y, UiOutput& out) {
   } else if (active && v.master && y>=59 && y<=122 &&
              (x<70 || ((ui.demo ? b.jets : v.p.spaFlow) && x>178))) {
     if (ui.demo) return ui.sim.jets(i);
-    sendAction(v,v.mode ? Control::JetsOff : Control::JetsOn,out);
+    sendAction(v,v.jetsAction(),out);
   } else if (active && hit(120,88,57,30)) {
     if (!ui.demo && (!v.matches(ui.binding,Control::SetTarget) ||
         !v.allows(Control::SetTarget,v.spa ? 104 : 89))) return ui.notify("Target unavailable");
@@ -566,7 +602,7 @@ void input(const Model& m, int turn, bool push, int x, int y, uint32_t ms, UiOut
     ui.shown=false;
     return;
   }
-  if (ui.idleGuard && ms-ui.returnedAt>=700) ui.idleGuard=false;
+  if (ui.idleGuard && ms-ui.returnedAt>=transitionMs) ui.idleGuard=false;
   if (idle(m)) {
     ui.idleGuard=true;
     ui.returnedAt=ms;
@@ -748,7 +784,7 @@ void heatLine(char (&lineText)[48], const Panel& p, const Body& b, bool holding)
       snprintf(lineText,48,"%.0f° in %s",target,eta);
     } else snprintf(lineText,48,"Heating to %.0f°",target);
   } else strcpy(lineText, heat ? "Heat requested" : b.heatMode==9 ? "Cooling" :
-                b.heatMode<0 ? "Demand unknown" : "Heat off");
+                b.heatMode<0 ? "Demand unknown" : b.enabled ? "Heat idle" : "Heat off");
 }
 
 void spray(LGFX_Sprite& s, bool jets, bool blower, uint32_t ms) {
@@ -791,6 +827,15 @@ void utility(LGFX_Sprite& s) {
   label(s,120,170,"Press to open",ink,Strong);
 }
 
+const char* dialNote(const LiveView& v) {
+  const Model& m=v.m;
+  if (ui.demo) return ui.toast;
+  if (m.busy) return "Working...";
+  if (*ui.toast) return ui.toast;
+  if (*m.feedback && (m.lastView<0 || m.lastView==v.i)) return m.feedback;
+  return v.online && v.on && !v.paused && v.b.stalled ? "No rise in 15 min" : "";
+}
+
 void dial(LGFX_Sprite& s,const Model& m) {
   const int i=ui.selected;
   const LiveView v{m};
@@ -808,9 +853,7 @@ void dial(LGFX_Sprite& s,const Model& m) {
   frame(s,heating ? &heatRing : holding ? &holdRing : nullptr);
   title(s,nameOf(m,i),active ? (ui.demo ? 46 : 40) : 47);
   char text[64];
-  const char* note=ui.toast;
-  if (!*note && !ui.demo && m.busy) note="Working...";
-  if (!*note && !ui.demo && m.feedback[0] && (m.lastView<0 || m.lastView==i)) note=m.feedback;
+  const char* note=dialNote(v);
   if (!online) {
     temperature(s,97,recent ? v.p.fahrenheit(v.b.recent) : NAN,amber);
     label(s,120,142,!m.associated ? "Wi-Fi offline" : !m.hasIP ? "No IP address" :
@@ -819,7 +862,7 @@ void dial(LGFX_Sprite& s,const Model& m) {
       char age[16]; ageText(age,v.b.ageSec);
       snprintf(text,sizeof(text),"Last sample %s ago",age);
     } else strcpy(text,"Offline");
-    label(s,120,176,text,muted,Plain,145);
+    label(s,120,176,*note ? note : text,*note ? amber : muted,Plain,145);
     return;
   }
   bool lightOn=ui.demo ? validColor(b.light) : v.light.known && v.light.on;
@@ -866,7 +909,6 @@ void dial(LGFX_Sprite& s,const Model& m) {
   } else if (!v.b.active || (v.master && !v.mode && v.b.mode!=2 && v.p.body[1].mode==2))
     strcpy(msg,"Heat armed");
   else heatLine(msg,v.p,v.b,holding);
-  if (!ui.demo && v.b.stalled) note="No rise in 15 min";
   if (!*note && !ui.demo && !current && recent) {
     char age[16]; ageText(age,v.b.ageSec);
     snprintf(text,sizeof(text),"Last sample %s ago",age);
@@ -1078,6 +1120,12 @@ void logbook(LGFX_Sprite& s, const Model& m) {
   label(s, 120, 204, "Back", ink, Strong, 72);
 }
 
+// Each panel is represented once, even when it serves two dials.
+int panelDial(const Model& m, int role) {
+  if (role==1) return m.present[2] ? 2 : -1;
+  return m.present[0] ? 0 : m.present[1] ? 1 : -1;
+}
+
 void diagnostics(LGFX_Sprite& s, const Model& m) {
   ui.pos = wrap(ui.pos, 3);
   label(s, 120, 44, "NETWORK", muted, Strong, 118);
@@ -1094,8 +1142,13 @@ void diagnostics(LGFX_Sprite& s, const Model& m) {
     else snprintf(text, sizeof(text), "mDNS unavailable");
     label(s, 120, 154, text, m.mdns ? water : amber, Plain);
   } else if (ui.pos == 1) {
+    bool both=panelDial(m,0)>=0 && panelDial(m,1)>=0;
+    bool ambiguous=false;
     for (int i = 0; i < 2; ++i) {
-      label(s, 120, 73 + 53 * i, i ? nameOf(m,2) : nameOf(m,0), muted, Small);
+      int dialId=panelDial(m,i);
+      if (dialId<0) continue;
+      int y=both ? 73+53*i : 99;
+      label(s, 120, y, nameOf(m,dialId), muted, Small);
       const char* status = panelStatus(m.panels[i]);
       if (fresh(m.panels[i])) {
         char age[16];
@@ -1103,12 +1156,10 @@ void diagnostics(LGFX_Sprite& s, const Model& m) {
         snprintf(text,sizeof(text),"Updated %s ago",age);
         status=text;
       }
-      label(s, 120, 94 + 53 * i, status,
-            fresh(m.panels[i]) ? mint : amber, Strong);
+      label(s, 120, y+21, status, fresh(m.panels[i]) ? mint : amber, Strong);
+      ambiguous |= m.panels[i].result==PanelResult::Ambiguous;
     }
-    if (m.panels[0].result == PanelResult::Ambiguous ||
-        m.panels[1].result == PanelResult::Ambiguous)
-      label(s, 120, 168, "Review over USB", amber, Small);
+    if (ambiguous) label(s, 120, 168, "Check equipment", amber, Small);
   } else {
     label(s, 120, 80, m.clockValid ? "Clock synced" : "Clock pending",
           m.clockValid ? mint : amber, Strong);
@@ -1174,8 +1225,8 @@ void network(LGFX_Sprite& s,const Model& m) {
     label(s,120,101,ui.demo?"No network changes":"until confirmed",water,Plain);
   } else {
     label(s,120,79,ui.demo?"Home":m.network,ink,Strong,169);
-    bool ok=(ui.demo || (m.hasIP && ((!m.present[0] && !m.present[1]) ||
-             fresh(m.panels[0])) && (!m.present[2] || fresh(m.panels[1]))));
+    bool ok=ui.demo || (m.hasIP && (panelDial(m,0)<0 || fresh(m.panels[0])) &&
+                        (panelDial(m,1)<0 || fresh(m.panels[1])));
     label(s,120,101,ui.demo ? "Controllers online" : ok ? "Online   Tap for details" :
           "Offline   Tap for details",ok ? water : amber,Small,176);
   }
@@ -1204,6 +1255,8 @@ void drawUI(LGFX_Sprite& s,const Model& m,int turn,bool push,
   s.setTextWrap(false,false);
   bool home=ui.page==Home && !ui.utility;
   const LiveView v{m};
+  if (home && !ui.demo) v.observeActions();
+  else ui.guardedView=-1;
   if (home) {
     dial(s,m);
     ui.shown=v.ready() && out.intent.action==Control::None &&

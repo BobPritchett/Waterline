@@ -28,6 +28,15 @@ def identity(devices):
     return hashlib.sha256(''.join(sorted(rows)).encode()).hexdigest()
 
 
+def fixed_zone(seconds_west):
+    # POSIX offsets use the opposite sign from the conventional UTC offset.
+    hours, remainder = divmod(abs(seconds_west), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if seconds or hours > 24:
+        raise ValueError('Unsupported local offset')
+    return 'LOC' + ('-' if seconds_west < 0 else '') + str(hours) + (f':{minutes:02d}' if minutes else '')
+
+
 def observation(devices):
     def dec(val):
         value = number(val)
@@ -38,8 +47,10 @@ def observation(devices):
     for mode in ('POOL', 'SPA'):
         body, = [o for o in devices if o['kind'] == 'BODY' and o['sub'] == mode]
         on = body['STATUS'] == 'ON'
+        mode_code = str(body.get('HTMODE', ''))
+        heat_mode = int(mode_code) if len(mode_code) == 1 and '0' <= mode_code <= '9' else -1
         data.extend((int(on), dec(body.get('TEMP') if on else None),
-                     dec(body.get('LOTMP')), int(body.get('HTMODE', -1))))
+                     dec(body.get('LOTMP')), heat_mode))
     return hashlib.sha256(','.join(map(str, data)).encode()).hexdigest()
 
 
@@ -104,14 +115,17 @@ def main():
         if not 1 <= len(ssid.encode()) <= 32 or not 8 <= len(key.encode()) <= 63:
             sys.exit('Invalid input length.')
         payload = dict(ip=[p.host for p in panels], id=ids, ssid=ssid, key=key,
-                       zone='LOC' + str(time.timezone // 3600))
+                       zone=fixed_zone(time.timezone))
         port.write(b'SETUP ' + json.dumps(payload, separators=(',', ':')).encode() + b'\n')
-        print(wait_for(port, b'WL setup '))
-        end = time.monotonic() + 45
+        if wait_for(port, b'WL setup ') != 'WL setup queued':
+            sys.exit('Setup request refused. Check the knob and retry.')
+        end = time.monotonic() + 90
         while time.monotonic() < end:
             status = wait_for(port, b'WL WL-')
-            if 'ip=1' in status and 'setup=0' in status:
-                print('Associated, IP assigned, setup closed.')
+            if 'usbResult=2' in status:
+                sys.exit('Setup failed or cancelled. No new configuration saved.')
+            if 'usbResult=1' in status and 'ip=1' in status and 'setup=0' in status:
+                print('Network and equipment verified. Configuration saved.')
                 return
         sys.exit('No successful association reported.')
 

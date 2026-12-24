@@ -42,4 +42,49 @@ assert.match(ctx.equipment(p),/C0002/);
 assert.doesNotMatch(ctx.equipment(p),/B1202/);
 p.devices.push({kind:'SCHED',SNAME:'Pool',START:'ABSTIM',STOP:'ABSTIM',TIME:'09,30,00',TIMOUT:'04,15,00',STATUS:'ON',DAY:'MTWRFAU'});
 assert.match(ctx.schedules(p),/Daily · 9:30 AM – 4:15 AM next day/);
-console.log('Temperature, offline labels, heating, pump, escaping, search and schedule checks passed.');
+const detail=ctx.detail(p,{...body,displayName:'Guest Spa'});
+assert.match(detail,/Guest Spa/);
+assert.doesNotMatch(detail,/displayName/);
+
+async function testHistory(){
+ const noop=()=>{};
+ const context=new Proxy({},{get:()=>noop});
+ let plots=[];
+ ctx.document.createElement=tag=>{
+  if(tag!=='div')return {style:{},append:noop,setAttribute:noop};
+  const nodes={
+   canvas:{clientWidth:500,clientHeight:250,getContext:()=>context},
+   output:{},'.legend':{append:noop}
+  };
+  return {querySelector:s=>nodes[s]};
+ };
+ Object.assign(querySelector('#graphs'),{
+  querySelectorAll:()=>[],replaceChildren:()=>{plots=[]},append:box=>plots.push(box)
+ });
+ querySelector('#history select').value='1';
+ const end=Math.floor(Date.now()/60000)*60;
+ ctx.Date=class extends Date{static now(){return end*1000}};
+ const panels=[{...p,host:'fixture',recorded:end}];
+ const rows=[-60,0].map((dt,i)=>[end+dt,'fixture',end+dt,'ENGLISH',null,null,80+i]);
+ let failed=true;
+ ctx.fetch=async()=>({ok:true,headers:{get:()=>failed?'unavailable':null},json:async()=>rows});
+ const charts=vm.runInContext(fs.readFileSync(__dirname+'/trends.js','utf8')+'\ncharts',ctx);
+ const canvas=()=>plots[0].querySelector('canvas');
+ const sample=()=>plots[0].querySelector('output').textContent;
+ await charts.load(panels);
+ assert.match(querySelector('#logStatus').textContent,/Archive unavailable/);
+ assert.match(sample(),/81°F/);
+ canvas().onkeydown({key:'ArrowLeft',preventDefault:noop});
+ assert.match(sample(),/80°F/);
+ failed=false;
+ await charts.load(panels);
+ assert.doesNotMatch(querySelector('#logStatus').textContent,/Archive unavailable/);
+ assert.match(sample(),/80°F/);
+ canvas().onpointerleave();
+ assert.match(sample(),/81°F/);
+ canvas().onpointermove({offsetX:40+(500-56)*59/60});
+ await charts.load(panels);
+ assert.match(sample(),/80°F/);
+}
+testHistory().then(()=>console.log('Temperature, offline labels, heating, pump, escaping, search, schedules, aliases and chart refresh checks passed.'))
+ .catch(error=>{console.error(error);process.exitCode=1});

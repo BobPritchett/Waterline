@@ -52,7 +52,10 @@ void page(){
         return;
     }
     if(trying){respond("<p>Looking for IntelliCenters. Stay connected to Waterline.</p>",true);return;}
-    String form=R"(<p>Use a protected 2.4 GHz network. Your saved network stays in place until you verify the equipment.</p>
+    String form=saved.login.ssid[0]?"<p>Your saved network stays in place until you verify the equipment.</p>":
+        "<p>Verify the equipment before saving your first network.</p>";
+    if(!strcmp(state.network,"Setup failed. Retry"))form+="<p>Setup failed. Check the network and controller access, then try again.</p>";
+    form+=R"(<p>Use a protected 2.4 GHz network.</p>
 <form method="post" action="/join" autocomplete="off">
 <label>Setup code on the knob<input type="password" name="code" required maxlength="12"></label>
 <label>Choose or type a network<input list="near" name="ssid" required maxlength="32"></label>

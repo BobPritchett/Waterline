@@ -37,6 +37,11 @@ inline void resultText(char (&text)[32],Intent c){
 }
 
 inline bool targetOK(float t){return t>=40 && t<=104 && t==int(t);}
+// Stop and Jets-off may wait out one in-flight panel read. All actions
+// still require matching controller state and a same-connection preflight.
+inline bool timely(Control action,uint32_t age){
+    return age<(action==Control::Stop || action==Control::JetsOff?15000u:6000u);
+}
 inline bool isColor(Control a){return a==Control::Color || a==Control::Restore;}
 // An unrecognized program is distinct from a known, powered-off circuit.
 inline int lightSelection(const Circuit& light){

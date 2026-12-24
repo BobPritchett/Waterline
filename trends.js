@@ -15,14 +15,16 @@ function estimate(p){
  }).join('');
 }
 const charts=(()=>{
- let records=[], graphs=[], serial=0;
+ let records=[], graphs=[], serial=0, archiveFailed=false;
  const hidden=new Set();
+ const cursors=new Map();
  const hour=3600;
  function graph(box,p,rows,range,end){
   const c=box.querySelector('canvas'),g=c.getContext('2d'),u=unit(p)||({ENGLISH:'F',METRIC:'C'})[rows.at(-1)?.[3]]||'';
   const series=[[6,p.therapy?'Filtration':'Pool','#00887c'],[9,p.therapy?'Therapy':'Spa','#2d62be'],[4,'Air','#c06719'],[5,'Solar','#994791']];
   const begin=end-range;
-  let cursor=null;
+  const setCursor=t=>cursors.set(p.host,Math.min(end,Math.max(begin,t)));
+  if(cursors.has(p.host))setCursor(cursors.get(p.host));
   series.forEach(([index,label,color])=>{
    const key=p.host+index;
    if(index===5&&!hidden.has('solar'+key)){hidden.add(key);hidden.add('solar'+key)}
@@ -54,6 +56,7 @@ const charts=(()=>{
     g.textAlign=k===0?'left':k===labels?'right':'center';g.fillText(labelTime(begin+range*k/labels),x(begin+range*k/labels),h-8);
    }
    if(!vals.length){g.textAlign='center';g.fillText(active.length?'No readings in this period':'Choose a series',w/2,h/2)}
+   const cursor=cursors.get(p.host);
    const selected=cursor==null?rows.at(-1):rows.reduce((a,b)=>Math.abs(a[0]-cursor)<Math.abs(b[0]-cursor)?a:b,rows[0]);
    if(selected){
     g.beginPath();g.moveTo(x(selected[0]),15);g.lineTo(x(selected[0]),h-34);g.strokeStyle='#a8bbc7';g.stroke();
@@ -77,9 +80,9 @@ const charts=(()=>{
     new Date((selected[2]||selected[0])*1000).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' · '+
     (!selected[2]?'Panel offline':!clean.includes(selected)?'Different units':active.map(([i,label])=>label+' '+degrees(selected[i],u)).join('  ·  ')):'No samples yet';
   }
-  c.onpointermove=c.onpointerdown=e=>{cursor=begin+(e.offsetX-40)*range/(c.clientWidth-56);draw()};
-  c.onpointerleave=()=>{cursor=null;draw()};
-  c.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();cursor=Math.min(end,Math.max(begin,(cursor??end)+(e.key==='ArrowLeft'?-60:60)));draw()}};
+  c.onpointermove=c.onpointerdown=e=>{setCursor(begin+(e.offsetX-40)*range/(c.clientWidth-56));draw()};
+  c.onpointerleave=()=>{cursors.delete(p.host);draw()};
+  c.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();setCursor((cursors.get(p.host)??end)+(e.key==='ArrowLeft'?-60:60));draw()}};
   draw();return draw;
  }
  function show(panels){
@@ -95,6 +98,7 @@ const charts=(()=>{
   if(old>=0)host.querySelectorAll('button,canvas')[old]?.focus({preventScroll:true});
   const t=panels[0]?.recorded;
   $('#logStatus').textContent=t&&Date.now()/1000-t<100?'Session history · Last sample '+clock(t)+' · Select a series to hide or show it.':'Waiting for the next recording. Check the local server if this persists.';
+  if(archiveFailed)$('#logStatus').textContent='Archive unavailable. Only this session is shown and exported.';
  }
  async function load(panels){
   const id=++serial;
@@ -102,6 +106,7 @@ const charts=(()=>{
    const res=await fetch('/api/history',{signal:AbortSignal.timeout(10000)});
    if(!res.ok)throw Error();
    const rows=await res.json();if(id!==serial)return;
+   archiveFailed=res.headers.get('X-Waterline-Archive')==='unavailable';
    records=rows;show(panels);
   }catch{if(id===serial)$('#logStatus').textContent='History unavailable. Retrying on refresh.'}
  }

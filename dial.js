@@ -31,24 +31,34 @@ const dial=(()=>{
   return mins>0?fmt(b.target)+' in '+timeText(mins):'Heating to '+fmt(b.target);
  }
  let book=null,raw=[],historyError=false;
- const dateKey=t=>new Date(t*60000).toLocaleDateString('en-US',{month:'short',day:'numeric'});
- const hhmm=t=>new Date(t*60000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false});
+ const dayLabel=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'});
+ const clockLabel=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false});
+ const hhmm=t=>clockLabel.format(t*60000);
  function groupDays(){
-  const i=selected,p=panels.find(o=>o.therapy===(i===2));
-  const values=live?raw.filter(r=>r[1]===p?.host).map(r=>[r[0]/60,r[4],i===2?r[9]??r[6]:i?r[9]:r[6]]):
-   sim.samples.map(r=>[r[0],r[1],r[2+i]]);
-  const days=new Map();
-  for(const row of values){
-   const key=dateKey(row[0]);
-   if(!days.has(key))days.set(key,[]);
-   days.get(key).push(row);
+  const i=selected,samples=live?raw:sim.samples;
+  // Demo samples append until history is trimmed or replaced. Live snapshots
+  // can revise an earlier minute, so rebuild them when fresh data arrives.
+  const append=!live&&book?.samples===samples&&book.i===i&&book.first===samples[0];
+  if(append&&book.count===samples.length)return;
+  const items=append?book.days:[];
+  let midnight=append?book.midnight:-Infinity;
+  const host=live?panels.find(o=>o.therapy===(i===2))?.host:null;
+  for(let j=append?book.count:0;j<samples.length;j++){
+   const r=samples[j];
+   if(live&&r[1]!==host)continue;
+   const minute=live?r[0]/60:r[0];
+   if(minute>=midnight){
+    const date=new Date(minute*60000);
+    items.push([dayLabel.format(date),[]]);
+    midnight=date.setHours(24,0,0,0)/60000;
+   }
+   items.at(-1)[1].push(live?[minute,r[4],i===2?r[9]??r[6]:i?r[9]:r[6]]:[minute,r[1],r[2+i]]);
   }
-  const items=[...days.entries()];
   const index=items.findIndex(([k])=>k===book?.key);
   const d=index<0?Math.max(0,items.length-1):index;
   const [key,rows]=items[d]||['Today',[]];
   const cursor=book?.list&&book.cursor>=0?Math.min(book.cursor,rows.length-1):rows.length-1;
-  book={days:items,d,key,rows,list:book?.list||false,cursor};
+  book={days:items,d,key,rows,list:book?.list||false,cursor,i,samples,count:samples.length,first:samples[0],midnight};
  }
  async function loadDays(){
   if(!live||!book)return;
@@ -804,6 +814,7 @@ const dial=(()=>{
   q('.targetEdit').hidden=!active||page;
   q('.targetEdit').textContent='Target · '+fmt(b.target);
   q('.airButton').hidden=!b.spa||!active||page;
+  q('.airButton').disabled=!!b.jetsOff;
   q('.airButton').setAttribute('aria-pressed',String(!!b.airRequested));
   q('.airButton').dataset.queued=String(!!queued);
   q('.airButton').textContent=queued?'Air queued':b.blower?'Air on':'Air off';
@@ -823,7 +834,7 @@ const dial=(()=>{
   q('.demo-tools').hidden=live;
   q('.isolation').textContent=live?'Live readings · Controls disabled':
    installations.value!==sim.installation?'Choose Discover to review this installation before switching.':'Simulated water and lights. No equipment commands.';
-  q('.push').textContent=asleep?'Wake display':'Press display';
+  q('.push').textContent=asleep||dim?'Wake display':'Press display';
   q('.routing').textContent=live?'The dashboard only displays readings. Switch to Demo to try the controls.':
    network?network.detail:
    utility===4||menu?.page==='help'?'After 15 seconds without input, Help returns to the active spa, pool or last dial.':
@@ -837,7 +848,7 @@ const dial=(()=>{
     'Heating in Filtration. Tap Jets to start Therapy early.'+(queued?' Air is queued.':' Air can wait for jets.')):
    b.spa?'Heating pauses for '+sim.bodies[sim.controllers[b.controller].ids[0]].name+' until you stop the spa.':
    b.phase==='paused'?sim.bodies[sim.attachedSpa(i)].name+' has priority. Press the display to view the spa.':b.name+' heat starts at 89°. Turning it off leaves scheduled filtration alone.';
-  q('.instructions').textContent=asleep?'Press or turn once to wake the display.':
+  q('.instructions').textContent=asleep||dim?'Press or turn once to wake the display.':
    network?network.hint:
    book?'Tap Back to return to the dial.':
    menu?.page==='help'?'Turn to scroll. Tap Back at either end.':
@@ -868,6 +879,7 @@ const dial=(()=>{
  function step(){
   const now=Date.now();
   sim.advance(Math.max(0,now-last)*speed/60000);last=now;
+  if(book&&!live)groupDays();
   const idle=performance.now()-idleSince;
   // Allow time to transcribe the setup code and complete the phone form.
   if((menu?.page==='Phone setup'||phoneStage()==='review')&&idle<300000)return false;
@@ -899,10 +911,13 @@ const dial=(()=>{
   if(!running.length&&idle>=120000&&!live&&sim.phase(selected)==='off')asleep=true;
   return expired;
  }
- function interact(action){
-  const expired=step(),wakeOnly=asleep;
+ function beginInput(){
+  const expired=step(),wakeOnly=asleep||dim;
   noteInput();
-  if(!wakeOnly&&!expired)action();
+  return !wakeOnly&&!expired;
+ }
+ function interact(action){
+  if(beginInput())action();
   update();
  }
  function select(k){
@@ -1009,9 +1024,8 @@ const dial=(()=>{
  knob.onpointerdown=e=>{
   if(moving||e.button!==0)return;
   knob.focus({preventScroll:true});knob.setPointerCapture(e.pointerId);
-  const expired=step(),wake=asleep;
-  noteInput();
-  moving={...coords(e),id:e.pointerId,start:idleSince,delta:0,cancel:wake||expired};
+  const cancel=!beginInput();
+  moving={...coords(e),id:e.pointerId,start:idleSince,delta:0,cancel};
   update();
  };
  knob.onpointermove=e=>{
@@ -1037,7 +1051,7 @@ const dial=(()=>{
  };
  function frame(t){
   if(!qRoot.hidden&&!document.hidden){
-   if(t-nextUpdate>=500){const minute=Math.floor(sim.now);step();finishNetworkCheck();if(book&&!live&&Math.floor(sim.now)!==minute)groupDays();update();nextUpdate=t}
+   if(t-nextUpdate>=500){step();finishNetworkCheck();update();nextUpdate=t}
    else if(t-lastFrame>40&&!inPage()&&!utility&&!asleep&&!reduced.matches&&(read(selected).phase==='warming'||read(selected).jets||read(selected).blower))draw(t);
    else return requestAnimationFrame(frame);
    lastFrame=t;
@@ -1048,5 +1062,5 @@ const dial=(()=>{
  const qRoot=document.querySelector('#knob');
  let nextUpdate=0,lastFrame=0;
  requestAnimationFrame(frame);
- return {sync(data){panels=data;step();finishNetworkCheck();if(book){if(live)loadDays();else groupDays()}update()}};
+ return {sync(data){panels=data;step();finishNetworkCheck();if(book&&live)loadDays();update()}};
 })();

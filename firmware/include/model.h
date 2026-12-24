@@ -55,6 +55,7 @@ struct Model {
     char network[32]="Starting";
     char ap[24]={}, code[20]={};
     bool setup=false;
+    int usbResult=0; // 1 saved, 2 failed or cancelled
     bool busy=false, warming=false, airQueued=false;
     bool canRestore[3]={};
     int restoreColor[3]={-1,-1,-1};

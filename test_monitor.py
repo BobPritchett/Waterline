@@ -2,15 +2,45 @@
 import http.client
 import json
 import threading
+import time
 import unittest
 from unittest.mock import patch, MagicMock
 
 import dashboard as web
-from intellicenter import Panel, Reader
+from intellicenter import Panel, Reader, _read
 
 PANELS = (Panel('Test A', '192.0.2.1', False), Panel('Test B', '192.0.2.2', True))
 
 class Tests(unittest.TestCase):
+    def test_fragmented_and_malformed_frames(self):
+        sock = MagicMock()
+        def reply(mid):
+            return json.dumps(dict(command='SendParamList',response=200,messageID=mid,
+                                   objectList=[{'name':'Café'}]),ensure_ascii=False).encode()
+        first, second = reply('first'), reply('second')
+        # No newline after the first reply. The same TCP read starts a
+        # notification split in a UTF-8 character. Only the next read ends it.
+        split = second.index(b'\xc3')+1
+        sock.recv.side_effect = [b'bad\r\n[]\n0\r\n\xff\n'+first+b'{"name":"\xc3',
+                                 b'\xa9"}'+second[:split],second[split:]]
+        buffer = bytearray()
+        with patch('intellicenter.uuid.uuid4',side_effect=['first','second']):
+            self.assertEqual(_read(sock,[],time.monotonic()+3,buffer),[{'name':'Café'}])
+            self.assertEqual(buffer,b'{"name":"\xc3')
+            self.assertEqual(_read(sock,[],time.monotonic()+3,buffer),[{'name':'Café'}])
+        self.assertFalse(buffer)
+
+    def test_reply_bounds_and_matching_errors(self):
+        sock = MagicMock()
+        sock.recv.return_value = b'{"messageID":"a","command":"SendParamList","response":"500"}\n'
+        with patch('intellicenter.uuid.uuid4',return_value='a'), self.assertRaises(ValueError):
+            _read(sock,[],time.monotonic()+3)
+        sock.recv.reset_mock()
+        sock.recv.side_effect = lambda n: b'!' * n
+        with self.assertRaises(OSError):
+            _read(sock,[],time.monotonic()+3)
+        self.assertLessEqual(sum(c.args[0] for c in sock.recv.call_args_list),512000)
+
     def test_wire_protocol(self):
         sock = MagicMock()
         inbound = []

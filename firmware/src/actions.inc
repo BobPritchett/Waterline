@@ -9,13 +9,21 @@ uint32_t airDeadline=0;
 char source[16]{}, sessionId[65]{};
 
 void message(const char* text){
-    strlcpy(state.feedback,text,sizeof(state.feedback));
+    snprintf(state.feedback,sizeof(state.feedback),"%s",text);
     feedbackUntil=millis()+4800;
 }
 void cancelSession(){
     sessionTarget=0;
     autoJets=inTherapy=state.warming=state.airQueued=false;
     airDeadline=0;
+}
+void failedIntent(Intent intent){
+    if(intent.view!=2 || waterline::isColor(intent.action))return;
+    if(intent.action==Control::AirOn || intent.action==Control::AirOff){
+        // A failed automatic Air attempt must never be replayed.
+        state.airQueued=false;
+        airDeadline=0;
+    }else cancelSession();
 }
 void forget(){
     cancelSession();
@@ -73,14 +81,18 @@ bool execute(Intent intent,bool automatic=false){
         if(issued & bit)break;
         issued |= bit;
         Change change;
-        Dispatch sent=sendStep(IPAddress(address[role]),p,intent,began,automatic,change,allowed);
+        // Stop can require four distinct changes. Give each a bounded
+        // budget, with a fresh same-connection check before every write.
+        uint32_t stepStart=intent.action==A::Stop?millis():began;
+        Dispatch sent=sendStep(IPAddress(address[role]),p,intent,stepStart,automatic,change,allowed);
         if(sent==Dispatch::Blocked)break;
         if(sent==Dispatch::NoChange){done=true;break;}
+        if(sent==Dispatch::Rejected)break;
         // Even an acknowledgement is not proof of the result. Read back after
         // the command. Only READS can be repeated, never the write.
         Panel next;
         bool verified=false;
-        for(int attempt=0;attempt<3 && millis()-began<15500;attempt++){
+        for(int attempt=0;attempt<3 && millis()-stepStart<15500;attempt++){
             delay(attempt?650:300);
             if(!WiFi.isConnected())break;
             auto result=readPanel(IPAddress(address[role]),next);
@@ -93,7 +105,12 @@ bool execute(Intent intent,bool automatic=false){
             next.sampledMs=millis();
             if(applied(p,next,change)){verified=true;break;}
         }
-        if(!verified || sent!=Dispatch::Sent || !allowed()){
+        // A lost acknowledgement may be resolved by independent readback
+        // for a terminal light/Air change. Never continue a sequence on it.
+        const bool accessory=isColor(intent.action) || intent.action==A::AirOn || intent.action==A::AirOff;
+        bool resolved=verified && accessory && sent==Dispatch::Uncertain &&
+                      nextChange(next,intent).step==Step::Done;
+        if(!verified || (sent!=Dispatch::Sent && !resolved) || !allowed()){
             if(p.result==PanelResult::Ok)p.result=PanelResult::Searching;
             break;
         }
@@ -177,7 +194,7 @@ bool execute(Intent intent,bool automatic=false){
 void perform(Intent intent,bool automatic=false){
     bool success=execute(intent,automatic);
     if(!success){
-        if(intent.view==2)cancelSession();
+        failedIntent(intent);
         state.busy=false;
         message("Check Pentair app");
         pollAt=millis();

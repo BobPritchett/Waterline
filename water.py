@@ -64,10 +64,18 @@ class Forecast:
             t, target = number(b.get('TEMP')), number(b.get('LOTMP'))
             if t is None or target is None:
                 continue
+            requested = b.get('HTMODE') in ('1','4')
+            # Enabled heat can cycle off while holding a target. A stale
+            # setpoint alone says nothing about the current heating mode.
+            disabled = b.get('MODE') == '1' or b.get('HTSRC') == '00000'
+            holding = b.get('HTMODE') == '0' and b.get('MODE') and b.get('HTSRC')
+            if disabled or not (requested or holding):
+                out[key] = {'state':'idle'}
+                continue
             if t>=target:
                 out[key] = {'state':'at'}
                 continue
-            if b.get('HTMODE') not in ('1','4'):
+            if not requested:
                 out[key] = {'state':'idle'}
                 continue
             identity = (key, units, target, b.get('HTSRC'), b['HTMODE'])

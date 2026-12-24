@@ -8,18 +8,18 @@
 
 SET_LOOP_TASK_STACK_SIZE(24576);
 namespace {
-constexpr char build[]="WL-1.2.0-r3";
+constexpr char build[]="WL-1.2.1-r1";
 Model live;
 UiOutput output;
 bool touchOk, protocolOk, logOk, mappingOk, uiOk;
 uint32_t actions=0, taps=0, pushes=0;
 
 void health(){
-    Serial.printf("WL %s up=%lu boot=%d touch=%d tests=%d%d%d%d wifi=%d ip=%d mdns=%d found=%d panels=%d,%d time=%d log=%d days=%d demo=%d inputs=%lu heap=%u stack=%u setup=%d recovered=%d taps=%lu pushes=%lu\n",
+    Serial.printf("WL %s up=%lu boot=%d touch=%d tests=%d%d%d%d wifi=%d ip=%d mdns=%d found=%d panels=%d,%d time=%d log=%d days=%d demo=%d inputs=%lu heap=%u stack=%u setup=%d recovered=%d taps=%lu pushes=%lu usbResult=%d\n",
         build,millis()/1000,int(esp_reset_reason()),touchOk,protocolOk,logOk,mappingOk,uiOk,
         live.associated,live.hasIP,live.mdns,live.candidates,int(live.panels[0].result),
         int(live.panels[1].result),live.clockValid,historyWritable(),historyDays(),output.demo,actions,
-        ESP.getFreeHeap(),unsigned(uxTaskGetStackHighWaterMark(nullptr)),live.setup,recoveredMinutes(),taps,pushes);
+        ESP.getFreeHeap(),unsigned(uxTaskGetStackHighWaterMark(nullptr)),live.setup,recoveredMinutes(),taps,pushes,live.usbResult);
     auto& a=live.panels[0];auto& b=live.panels[1];
     Serial.printf("WL ctrl=%d%d gas=%d%d%d%d lights=%d%d%d blower=%d%d busy=%d done=%lu result=%d warm=%d queued=%d view=%d\n",
         a.controllable,b.controllable,a.body[0].gas,a.body[1].gas,b.body[0].gas,b.body[1].gas,
@@ -69,7 +69,7 @@ void usb(){
             if(!strcmp(line,"STATUS"))health();
             else if(!strcmp(line,"FRAME"))frame();
             else if(!strcmp(line,"COMPARE"))compare();
-            else if(!strcmp(line,"REJOIN"))reconnectWifi();
+            else if(!strcmp(line,"REJOIN") && !reconnectWifi())Serial.println("WL busy");
             else if(!strncmp(line,"SETUP ",6)){
                 bool accepted=live.setup && provision(line+6);
                 Serial.println(accepted?"WL setup queued":"WL setup refused");
@@ -80,6 +80,7 @@ void usb(){
 }
 // Never expose setup credentials over USB, including via display diagnostics.
 bool privateScreen=true;
+uint32_t refusedAt=0;
 void frame(){
     if(privateScreen || live.setup || !Serial)return;
     Serial.println("FRAME 240 240 RGB565BE");
@@ -107,7 +108,10 @@ void modal(const Input& input){
         label(live.code,150,mint);
         label(approve?"Save network":"Cancel",177,0xffce7d);
         label("Turn, then press",197);
-        if(input.push){if(approve)confirmTrial();else setupWifi(false);}
+        if(input.push){
+            if(!approve)setupWifi(false);
+            else if(!confirmTrial())refusedAt=millis();
+        }
         return;
     }
     if(!joined && live.phoneJoined){manual=true;joined=true;}
@@ -165,10 +169,18 @@ void loop(){
         syncNetwork(live);
         last=millis();
         time_t now=time(nullptr);
-        live.clockValid=now>=1735689600;
+        live.clockValid=historyTimeValid(now,last);
         updateHistory(live,last,live.clockValid?now:0);
         static uint32_t guardUntil=0, waitingSince=0;
-        if(live.setup){waitingSince=0;modal(in);}
+        if(refusedAt && last-refusedAt>=2200)refusedAt=0;
+        if(refusedAt){
+            output={};
+            privateScreen=true;
+            canvas.fillScreen(0x061322u);
+            label("Request not sent",105,0xffce7d);
+            label("Check status",133);
+        }
+        else if(live.setup){waitingSince=0;modal(in);}
         else if(waitingSince && last-waitingSince<12000){
             output={};privateScreen=true;
             canvas.fillScreen(0x061322u);label("Opening setup...",120,0x8de5d9);
@@ -179,11 +191,11 @@ void loop(){
             if(int32_t(guardUntil-last)>0)in={};
             drawUI(canvas,live,in.turn,in.push,in.x,in.y,last,output);
             setSimulating(output.demo);
-            if(!output.demo && output.intent.action!=Control::None)submitControl(live,output.intent);
-            if(!output.demo && output.renameView>=0)renameDial(output.renameView,output.rename);
+            if(!output.demo && output.intent.action!=Control::None && !submitControl(live,output.intent))refusedAt=last;
+            if(!output.demo && output.renameView>=0 && !renameDial(output.renameView,output.rename))refusedAt=last;
             if(!output.demo && (output.startSetup||output.editNames)){
-                waitingSince=last;
-                setupWifi(true,output.editNames);
+                if(setupWifi(true,output.editNames))waitingSince=last;
+                else refusedAt=last;
             }
         }
         showBoard(output.rgb);

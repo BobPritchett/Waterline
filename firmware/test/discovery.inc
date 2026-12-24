@@ -21,6 +21,16 @@ bool discoveryTests(){
     strcpy(c.aliases[2],"Rear Spa");
     list[0].ip=13;
     if(!resolve(c,m,list,2)||c.site.ip[1]!=13||strcmp(m.names[2],"Rear Spa"))return false;
+    Config merged{};
+    if(!usbProfile(c,replacement,merged)||merged.site.ip[1]!=11||
+       strcmp(merged.aliases[2],"Rear Spa"))return false;
+    Config single=c;
+    single.mask=4;single.site.id[0][0]=0;
+    if(!usbProfile(single,replacement,merged)||merged.mask!=4||merged.site.id[0][0])return false;
+    strcpy(single.site.id[1],"X");
+    if(usbProfile(single,replacement,merged))return false;
+    if(!waterline::timely(Control::Stop,9000)||!waterline::timely(Control::JetsOff,9000)||
+       waterline::timely(Control::Start,6000)||waterline::timely(Control::Stop,15000))return false;
     strcpy(master.identity,"A");
     if(resolve(c,m,list,2))return false;
     c=Config{};

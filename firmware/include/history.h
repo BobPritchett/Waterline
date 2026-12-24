@@ -3,6 +3,7 @@
 
 // Call on the UI thread, after configuring TZ. Only pass the live model.
 bool beginHistory();
+bool historyTimeValid(time_t utc,uint32_t ms);
 void updateHistory(Model& model, uint32_t ms, time_t utc);
 bool historyWritable();
 int recoveredMinutes();

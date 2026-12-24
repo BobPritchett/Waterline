@@ -1,6 +1,6 @@
 # Waterline on the ELECROW rotary display
 
-**WL-1.2.0-r3** runs on the 240 × 240 silver CrowPanel rotary DHE38128D. USB can supply power alone. The knob uses its own Wi-Fi connection, clock, direct IntelliCenter connection and flash journal. It does not depend on the PC dashboard. A public time server is used for clock synchronization. No telemetry goes to that server.
+**WL-1.2.1-r1** runs on the 240 × 240 silver CrowPanel rotary DHE38128D. USB can supply power alone. The knob uses its own Wi-Fi connection, clock, direct IntelliCenter connection and flash journal. It does not depend on the PC dashboard. A public time server is used for clock synchronization. No telemetry goes to that server.
 
 ## Use the knob
 
@@ -15,19 +15,23 @@ On an active spa view, the streams visualize reported circulation. The spa body 
 
 ## Direct control
 
-Check which dial is displayed before clicking. There is no separate Confirm step for equipment commands. For a target or color, tap the control, turn to preview and press to apply. Back or timeout discards the edit.
+Check which dial is displayed before clicking. When a refresh changes the action a press or tap would perform, the dial blocks that control for 700 ms. Wait for the new state and try again if needed. “Heat idle” means heat is enabled with no current demand. There is no separate Confirm step for equipment commands. For a target or color, tap the control, turn to preview and press to apply. Back or timeout discards the edit.
 
 | View | Controls |
 | --- | --- |
 | Pool | Press for heat at 89° with circulation. Stopping heat leaves the circulation program alone. While Pool Spa has priority, pressing opens its dial. |
 | Pool Spa | Press to request 104° and the shared spa circuit with jets. Stop ends spa use. IntelliCenter manages priority, pump speed and any pool resumption. |
 | Master Spa | Press for 104° with Filtration. The knob requests Therapy at 100° or four degrees below the edited target. Tap Jets to switch early or a stream to return to Filtration. Returning below threshold during a knob-started session can rearm automatic jets. Stop disables heat in both modes and exits Therapy, leaving scheduled Filtration to IntelliCenter. |
-| Both spas | Air requires reported circulation. During a knob-started Master Spa warm-up, Air can be queued or cancelled. Queued Air waits up to a minute for circulation after Therapy starts. Stop requests blower off first if running. An app-started session does not arm automatic jets. |
+| Both spas | Air requires reported circulation. Turning jets off clears Air. During a knob-started Master Spa warm-up, Air can be queued or cancelled. Queued Air waits up to a minute for circulation after Therapy starts. Stop requests blower off first if running. An app-started session does not arm automatic jets. |
 | All equipment | Tap the temperature while heating or holding to adjust within 40–104°. Tap Lights even on an off dial to choose a color, show, Off or Restore. Restore recalls the prior state during the current connection while the observed selection still matches. |
+
+Spa Start, Stop and jet switching require one recognized blower circuit with a valid on/off state. The supported mapping is a physical generic circuit named “Air Blower” or “Blower”. If the circuit is absent, ambiguous or unrecognized, use the Pentair app for these functions. This prevents a mode change that could leave a running blower unaccounted for.
 
 **Press the active dial to stop when finished.** No two-hour cutoff, 3 AM cleanup, schedule, pump speed or timer change is sent. A stored target, heat mode or light program can remain on the controller. Disconnecting the knob cannot turn off equipment. Loss of contact, setup, Demo and reboot discard pending automatic actions. The knob never replays a missed start or automatically restores an old setting.
 
-The network task checks the bound panel and relevant state on the same connection before every write. Only the knob can issue the selected action. Its narrow `SetParamList` path supports body `MODE` and `LOTMP`, linked circulation, light and blower `STATUS`, and light `ACT`. Readback of the light program uses `USE`. Only supported Fahrenheit layouts in Auto with consistent body and circuit state allow control. Requests need a verified sample within 45 seconds. A successful result such as **Restored White** describes the panel record. Verify physical operation separately. If the knob says **Check Pentair app**, inspect actual state before taking further action. The first part of a multi-step request may already have succeeded. Writes are never retried automatically.
+The network task checks the bound panel and relevant state on the same connection before every write. Only the knob can issue the selected action. Its narrow `SetParamList` path supports body `MODE` and `LOTMP`, linked circulation, light and blower `STATUS`, and light `ACT`. Readback of the light program uses `USE`. Only supported Fahrenheit layouts in Auto with consistent body and circuit state allow control. Requests need a verified sample within 45 seconds. A successful result such as **Restored White** describes the panel record. Verify physical operation separately. If the knob says **Check Pentair app**, inspect actual state before taking further action. The first part of a multi-step request may already have succeeded. Writes are never retried automatically. If an acknowledgement is lost, an independent readback can confirm a completed light or Air request. Waterline does not issue another step on an uncertain result. An accessory error alone leaves a verified warm-up intact. Failed Air requests clear the Air queue.
+
+Stop and Jets-off can wait up to 15 seconds to reach the worker, other requests up to six seconds. A Stop with multiple changes rechecks each change with its own time budget. Always check the app if a Stop is unconfirmed.
 
 Only Live observations enter the journal. The simulator has no panel transport. It models pool priority, queued air, targets and lights in RAM. Heat demand cannot prove burner ignition or diagnose a MasterTemp fault.
 
@@ -96,13 +100,13 @@ For a new knob, follow the setup screen. To replace a saved network, open **Sett
 
 1. Scan the QR code or turn right to see the temporary network and password. On a phone, stay connected without internet and open `http://192.168.4.1/`. The temporary network allows one phone and expires after five minutes.
 2. Enter the code from the display, a protected 2.4 GHz network name and its password. Keep the phone on the temporary network through discovery. If it disconnects during the channel change, rejoin and reopen the page.
-3. Review the equipment. On the phone, edit any labels, enter the code and choose **Confirm equipment**. To accept the displayed names on the knob, turn from Cancel to **Save network** and click. Replacement requires verified readings from every previously bound controller and confirmation. Cancel, timeout or failure keeps the previous saved network.
+3. Review the equipment. On the phone, edit any labels, enter the code and choose **Confirm equipment**. To accept the displayed names on the knob, turn from Cancel to **Save network** and click. Replacement requires verified readings from every previously bound controller and confirmation. Cancel, timeout or failure keeps the previous saved network. A failed first connection leaves setup available to retry for the rest of the original five minutes.
 
 First discovery supports a pool, a shared pool and spa, a standalone Filtration/Therapy spa, or a shared system plus a separate spa or second pool. Unrecognized or ambiguous combinations stay unavailable. Waterline uses the Pentair property name as the default dial label and appends “Spa” for an attached spa. Names do not determine controller identity.
 
 To rename a dial, open **Settings → Equipment**, tap the arrows to select it, tap **Rename**, turn to a preset and press. **Custom on phone** opens a temporary network for editing labels without Wi-Fi replacement or discovery. Use distinct names of up to 16 printable ASCII characters. Help and Settings are reserved. Labels are local to Waterline.
 
-For private USB enrollment of the two-controller installation, configure both roles in [the PC reader](../README.md). During explicit Wi-Fi setup run `python firmware/tools/commission.py $port setup`. Its hidden prompts collect credentials. The tool reads both panels and sends their addresses, fingerprints and a fixed local time offset over USB. The knob checks reachability before saving. Phone-only initial setup uses multicast discovery and UTC. USB enrollment uses a fixed whole-hour offset without seasonal changes. Use trusted USB connections. Device NVS is unencrypted. Keep backups private.
+For private USB enrollment of the two-controller installation, configure both roles in [the PC reader](../README.md). During explicit Wi-Fi setup run `python firmware/tools/commission.py $port setup`. Its hidden prompts collect credentials. The tool reads both panels and sends their addresses, fingerprints and a fixed local time offset over USB. The knob checks reachability before saving. Phone-only initial setup uses multicast discovery and UTC. USB enrollment preserves existing layout and dial names and rejects mismatched controllers. It uses a fixed standard-time offset including fractional hours, without seasonal changes. Use trusted USB connections. Device NVS is unencrypted. Keep backups private.
 
 ## Live transport and history
 
@@ -110,7 +114,7 @@ The worker browses `_http._tcp.local`, filters Pentair or IntelliCenter names an
 
 Normal polling is every 15 seconds, increasing to every six seconds for pending jets or queued Air. Trend points are spaced about 30 seconds apart. Only active TEMP observations count. Gaps over 90 seconds, a disconnect or mode, units, source or target changes reset the fit. ETA needs six observations spanning five minutes, a positive fit and recent warming. It uses at most 45 minutes and hides predictions beyond 24 hours. A sustained Master Spa request below target with no net rise over 15 minutes produces an advisory. Timed readings expire after 15 minutes. The untimed last temperature never enters the display or log.
 
-UTC minutes require a valid clock. SNTP supplies time and the selected timezone sets local day boundaries. The CRC-checked journal batches two minutes per 64-byte entry and rotates sectors, retaining about 45 days at continuous sampling. Power loss can discard up to two uncommitted minutes. Missing observations leave gaps. Unrecognized storage stays read-only with RAM fallback.
+Logging waits for a stable clock in 2025–2099. The journal drops uncommitted future samples after a backward correction. SNTP supplies time and the selected timezone sets local day boundaries. The CRC-checked journal batches two minutes per 64-byte entry and rotates sectors, retaining about 45 days at continuous sampling. Power loss can discard up to two uncommitted minutes. Missing observations leave gaps. Unrecognized storage stays read-only with RAM fallback.
 
 ## Verification and troubleshooting
 

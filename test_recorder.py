@@ -1,4 +1,6 @@
 import unittest
+import sqlite3
+from unittest.mock import patch
 from tempfile import TemporaryDirectory
 from pathlib import Path
 import time
@@ -35,6 +37,58 @@ class Tests(unittest.TestCase):
             start = time.monotonic()
             run_until_idle(server,0.05)
             self.assertGreaterEqual(time.monotonic()-start,0.05)
+
+    def test_archive_failure_preserves_session_and_csv(self):
+        t=int(time.time()//60)*60
+        log=recorder.SessionLog()
+        log.capture([dict(online=True,updated=t,host='test',devices=self.devices)],t)
+        with TemporaryDirectory(dir=Path(__file__).parent) as temp:
+            path=Path(temp)/'archive.db'
+            with patch.object(recorder,'PATH',path),patch.object(recorder,'session',log):
+                baseline, failed = log.history()
+                self.assertFalse(failed)
+                expected = recorder.export()
+                self.assertIn(b',test,',expected)
+                for data in (b'', b'not sqlite'):
+                    path.write_bytes(data)
+                    with self.assertLogs(level='WARNING'):
+                        self.assertEqual(log.history(),(baseline,True))
+                        self.assertEqual(log.rows(),baseline)
+                        self.assertEqual(recorder.export(),expected)
+                    self.assertEqual(path.read_bytes(),data)
+                path.unlink()
+                db=sqlite3.connect(path)
+                try:
+                    db.execute('CREATE TABLE readings (tick,host,stamp,units,air,solar,temp1,goal1,heat1,temp2,goal2,heat2)')
+                    db.execute('INSERT INTO readings VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                               recorder.make_row(dict(online=False,host='test'),t-60))
+                    db.commit()
+                finally:
+                    db.close()
+                rows,failed=log.history()
+                self.assertFalse(failed)
+                self.assertEqual([row[0] for row in rows],[t-60,t])
+                db=sqlite3.connect(path)
+                try:
+                    db.execute("UPDATE readings SET tick='invalid'")
+                    db.commit()
+                finally:
+                    db.close()
+                with self.assertLogs(level='WARNING'):
+                    self.assertEqual(log.history(),(baseline,True))
+                    self.assertEqual(recorder.export(),expected)
+
+    def test_disabled_heat_does_not_show_old_target(self):
+        f=Forecast()
+        body=self.devices[2]
+        body.update(LOTMP='78',HTMODE='0',MODE='1',HTSRC='H0001')
+        def state():
+            return f.update(self.devices,0)['B1202']['state']
+        self.assertEqual(state(),'idle')
+        body['MODE']='2'
+        self.assertEqual(state(),'at')  # Holding, even though the heater is idle.
+        body['HTSRC']='00000'
+        self.assertEqual(state(),'idle')
 
     def test_eta(self):
         f=Forecast()

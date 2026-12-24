@@ -1,6 +1,11 @@
 // Compiled with history.cpp to exercise the real recovery and trend logic
 // without attaching to a partition, changing the clock or touching live data.
 bool historyTests() {
+    JournalClock clock;
+    constexpr time_t start=1767225600;
+    if(clock.accept(0,0) || clock.accept(start,1) || !clock.accept(start+3,3001) ||
+       clock.accept(start+86400,3200) || clock.accept(start+4,4001) ||
+       !clock.accept(start+7,7001) || clock.accept(4102444800LL,7002))return false;
     struct Fixture {
         PanelTrend tracker;
         Panel panel;
@@ -99,6 +104,7 @@ bool historyTests() {
     if (log.capture(0, 0, 0, p) || log.capture(63, 0, 0, p) ||
         log.capture(67, 0, 0, p)) return false;
     p.air = 20;
+    if(!log.capture(100000,1,0,p) || !log.advance(68) || log.count!=6 || log.pending)return false;
     if (!log.capture(68, 5, 0, p) || log.capture(68, 30, 0, p)) return false;
     b.active = true;
     b.temp = 40;

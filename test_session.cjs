@@ -26,8 +26,12 @@ sim.advance(20);
 assert.equal(sim.phase(2),'ready');
 sim.toggleJets(2);
 sim.advance(5);
-assert(master.jetsOff&&!master.blower);
+assert(master.jetsOff&&!master.blower&&!master.airRequested);
+sim.blow(2);
+assert(!master.airRequested,'Air must not wait for a manual restart');
 sim.toggleJets(2);
+assert(master.jets&&!master.blower);
+sim.blow(2);
 assert(master.jets&&master.blower);
 sim.toggle(2);
 assert(!master.on&&!master.jets&&!master.airRequested&&!master.blower&&!master.jetsOff);
@@ -48,7 +52,8 @@ early.blow(2);early.blow(2);
 assert(!b.airRequested);
 early.toggleJets(2);assert(b.jets&&!b.blower);
 early.blow(2);assert(b.blower);
-early.toggleJets(2);assert(!b.jets&&!b.blower&&!b.jetsOff);
+early.toggleJets(2);assert(!b.jets&&!b.blower&&!b.jetsOff&&!b.airRequested);
+early.blow(2);assert(b.airRequested&&!b.blower);
 early.adjust(2,100);assert(!b.jets);
 early.adjust(2,99);assert(b.jets&&b.blower);
 early.adjust(2,85);assert.equal(early.phase(2),'ready');
@@ -112,7 +117,7 @@ for(const [id,labels,working] of [
   assert.equal(site.savedNetwork,ok?candidate:prior);
  }
  assert(site.confirm({...site.networks[0]},labels));
- for(const bad of ['','   ','HELP','Settings','Over sixteen characters']){
+ for(const bad of ['','   ','HELP','Settings','Over sixteen characters','Été Spa ☀','Pool\tA','Spa\x7f','\u00a0Spa']){
   assert(site.confirm(site.networks[0],[bad,...labels.slice(1)]));
   assert.deepEqual(site.names,labels);
  }
@@ -133,6 +138,7 @@ assert.equal(Session.dialName('','pool',used),'Pool');
 assert.equal(Session.dialName('Pool','pool',used),'Pool 2');
 assert.equal(Session.dialName('Help','therapy',used),'Spa');
 assert.equal(Session.dialName('A very long property name','attached',used),'Pool Spa');
+assert.equal(Session.dialName('Été','therapy',used),'Spa 2');
 const renamed=fresh();
 assert.deepEqual(renamed.controllers.map(p=>p.propertyName),['Pool','Master spa']);
 assert.equal(renamed.confirm(renamed.networks[1],renamed.names),'');

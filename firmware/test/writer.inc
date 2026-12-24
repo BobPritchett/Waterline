@@ -66,6 +66,6 @@ bool writerTests(){
     sink.obj="C0003";sink.key="STATUS";sink.value="OFF";
     p.blowerOn=true;
     sink.reject=true;
-    return issue(sink,p,nextChange(p,{Control::AirOff,2}))==Dispatch::Uncertain && sink.count==7;
+    return issue(sink,p,nextChange(p,{Control::AirOff,2}))==Dispatch::Rejected && sink.count==7;
 }
 }

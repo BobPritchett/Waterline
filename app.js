@@ -122,7 +122,7 @@ function category(o) {
 const labels={STATUS:'Panel status',SNAME:'Panel name',TEMP:'Shared water reading',LOTMP:'Heat target',HITMP:'Cool target',HTMODE:'Thermal state code',HTSRC:'Heat source',FILTER:'Filter circuit',VOL:'Volume',MODE:'Mode',USE:'Color program',SHOMNU:'Menu flags',PWR:'Power (W)',PROBE:'Probe',VER:'Version',SERVICE:'Service mode',READY:'Ready',BODY:'Water modes',PARENT:'Parent',SELECT:'Units',SPEED:'Assigned speed',CIRCUIT:'Circuit',PANID:'Panel type'};
 function detail(p,o) {
  const name=o.kind==='SYSTEM'?'IntelliCenter':o.kind==='PRESS'?'Filter pressure':title(o);
- const fields=Object.entries(o).filter(([k])=>!['kind','id','sub','LSTTMP'].includes(k)&&!(o.kind==='BODY'&&k==='TEMP')).map(([k,v])=>{
+ const fields=Object.entries(o).filter(([k])=>!['kind','id','sub','LSTTMP','displayName'].includes(k)&&!(o.kind==='BODY'&&k==='TEMP')).map(([k,v])=>{
   const ref=find(p,v);
   const value=ref?.SNAME&&['CIRCUIT','PARENT','FILTER','HTSRC'].includes(k)?v+' · '+title(ref):v;
   return '<dt>'+esc(labels[k]||k)+'</dt><dd>'+esc(value)+'</dd>';
