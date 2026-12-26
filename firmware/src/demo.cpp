@@ -4,7 +4,6 @@
 #include <cmath>
 
 namespace {
-constexpr int defaults[] = {89, 104, 104};
 constexpr int ambient[] = {78, 80, 82};
 constexpr int attached = 1, therapy = 2;
 }  // namespace
@@ -72,7 +71,7 @@ void Demo::jets(int i) {
   b.jets = !b.jets;
   if (b.jets) b.therapyHeat = true;
   else b.air = false;
-  b.jetsOff = !b.jets && b.wholeDegrees() >= b.jetStart();
+  b.jetsOff = !b.jets;
 }
 
 void Demo::air(int i) {

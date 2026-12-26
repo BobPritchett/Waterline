@@ -4,18 +4,55 @@ uint32_t address[2]{}, feedbackUntil=0, sessionEpoch=0;
 int lastColor[3]={-1,-1,-1}, standbyMode=-1;
 float standbyTarget=NAN;
 int sessionTarget=0;
-bool autoJets=false, inTherapy=false;
+bool autoJets=false, inTherapy=false, pausedJets=false, rejoining=false, deferred=false;
 uint32_t airDeadline=0;
-char source[16]{}, sessionId[65]{};
+uint32_t verifiedAt=0;
+char source[16]{}, standbySource[16]{}, sessionId[65]{};
 
 void message(const char* text){
     snprintf(state.feedback,sizeof(state.feedback),"%s",text);
     feedbackUntil=millis()+4800;
 }
-void cancelSession(){
+void jetsEvent(int code){
+    eventLog(EventKind::Jets,1,code,sessionTarget,int((millis()-verifiedAt)/1000));
+}
+void jetsNote(const char* text){
+    state.lastView=2;
+    message(text);
+}
+void cancelSession(int reason=7){
+    if(state.warming)jetsEvent(reason);
     sessionTarget=0;
-    autoJets=inTherapy=state.warming=state.airQueued=false;
+    pausedJets=rejoining=autoJets=inTherapy=state.warming=state.airQueued=false;
     airDeadline=0;
+}
+void expireAutomation(){
+    // Bound the gap from the last good snapshot, even if polling stops
+    // altogether. A late successful sample must never extend the deadline.
+    if(state.warming && millis()-verifiedAt>=300000){
+        cancelSession(6);
+        jetsNote("Auto jets expired");
+    }
+}
+void pauseJets(bool lostWifi=false){
+    expireAutomation();
+    if(state.airQueued)jetsNote("Air queue cleared");
+    if(!autoJets || !state.warming || simulating.load()){cancelSession();return;}
+    if(!pausedJets)jetsEvent(2);
+    // Air is a separate accessory request and does not survive an outage.
+    state.airQueued=false;
+    pausedJets=true;
+    rejoining|=lostWifi;
+}
+void linkInterrupted(){
+    pauseJets(true);
+    for(auto& restore:state.canRestore)restore=false;
+}
+bool fastPollNeeded()const{
+    const Panel& p=state.panels[1];
+    return p.result==PanelResult::Ok && !pausedJets &&
+        ((autoJets && isfinite(p.body[0].temp) && p.body[0].temp>=sessionTarget-6) ||
+         (inTherapy && state.airQueued));
 }
 void failedIntent(Intent intent){
     if(intent.view!=2 || waterline::isColor(intent.action))return;
@@ -23,7 +60,7 @@ void failedIntent(Intent intent){
         // A failed automatic Air attempt must never be replayed.
         state.airQueued=false;
         airDeadline=0;
-    }else cancelSession();
+    }else cancelSession(8);
 }
 void forget(){
     cancelSession();
@@ -62,10 +99,6 @@ bool execute(Intent intent,bool automatic=false){
         message("Air queued");
         return true;
     }
-    // A newly active Filtration reading may lag the last Therapy reading.
-    // Respect a manual stop at temperature, even if that first sample is cold.
-    const bool earlyStop=v==2 && intent.action==A::JetsOff && sessionTarget &&
-        isfinite(p.body[1].temp) && p.body[1].temp<sessionTarget-4;
     int original=lightSelection(p.lights[v!=0]);
     state.busy=true;
     state.feedback[0]=0;
@@ -84,7 +117,19 @@ bool execute(Intent intent,bool automatic=false){
         // Stop can require four distinct changes. Give each a bounded
         // budget, with a fresh same-connection check before every write.
         uint32_t stepStart=intent.action==A::Stop?millis():began;
-        Dispatch sent=sendStep(IPAddress(address[role]),p,intent,stepStart,automatic,change,allowed);
+        Dispatch sent=sendStep(IPAddress(address[role]),p,intent,stepStart,automatic,change,
+                               automatic?autoAllowed:allowed);
+        if(sent==Dispatch::Unavailable){
+            // Only the read-only preflight failed. No write was attempted.
+            // Never retry a partially applied sequence or uncertain command.
+            if(automatic && intent.action==A::JetsOn && k==0){
+                p.result=PanelResult::Disconnected;
+                p.controllable=false;
+                pauseJets();
+                deferred=true;
+            }
+            break;
+        }
         if(sent==Dispatch::Blocked)break;
         if(sent==Dispatch::NoChange){done=true;break;}
         if(sent==Dispatch::Rejected)break;
@@ -151,7 +196,7 @@ bool execute(Intent intent,bool automatic=false){
         done=!more || nextChange(p,intent).step==Step::Done;
     }
     state.busy=false;
-    pollAt=millis()+1000;
+    pollAt=millis()+(deferred?15000:1000);
     if(!done)return false;
     if(isColor(intent.action)){
         if(!state.canRestore[slot])state.restoreColor[slot]=original;
@@ -165,25 +210,20 @@ bool execute(Intent intent,bool automatic=false){
             sessionTarget=intent.value;
             standbyMode=p.body[1].mode;
             standbyTarget=p.body[1].target;
+            strcpy(standbySource,p.body[1].source);
             strcpy(sessionId,p.identity);
             strcpy(source,p.body[0].source);
+            verifiedAt=p.sampledMs;
             state.warming=autoJets=true;
+            jetsEvent(1);
         }
         if(intent.action==A::SetTarget && sessionTarget)sessionTarget=intent.value;
         if(intent.action==A::JetsOn){
             inTherapy=true;
-            state.warming=autoJets=false;
+            state.warming=autoJets=pausedJets=rejoining=false;
             if(state.airQueued)airDeadline=millis()+60000;
         }
-        if(intent.action==A::JetsOff && sessionTarget){
-            inTherapy=false;
-            state.airQueued=false;
-            standbyMode=p.body[1].mode;
-            standbyTarget=p.body[1].target;
-            const float temp=p.body[0].temp;
-            state.warming=autoJets=earlyStop && isfinite(temp) && temp<sessionTarget-4;
-            airDeadline=0;
-        }
+        if(intent.action==A::JetsOff)cancelSession();
         if(intent.action==A::AirOn || intent.action==A::AirOff)state.airQueued=false;
     }
     char result[32];
@@ -192,7 +232,14 @@ bool execute(Intent intent,bool automatic=false){
     return true;
 }
 void perform(Intent intent,bool automatic=false){
+    deferred=false;
+    eventLog(EventKind::Command,intent.view,int(intent.action),intent.value,automatic);
     bool success=execute(intent,automatic);
+    if(deferred){
+        eventLog(EventKind::Result,intent.view,int(intent.action),3,automatic);
+        publish();
+        return;
+    }
     if(!success){
         failedIntent(intent);
         state.busy=false;
@@ -200,6 +247,7 @@ void perform(Intent intent,bool automatic=false){
         pollAt=millis();
     }
     state.controlResult=success?1:2;
+    eventLog(EventKind::Result,intent.view,int(intent.action),state.controlResult,automatic);
     state.lastView=intent.view;
     ++state.completed;
     publish();
@@ -210,20 +258,40 @@ void afterPoll(){
         const auto& light=p.lights[i==1 || (i==2 && !state.extraPool)];
         if(!state.present[i] || !ready(i==2) || waterline::lightSelection(light)!=lastColor[i])state.canRestore[i]=false;
     }
+    expireAutomation();
     if(!sessionTarget)return;
     auto& p=state.panels[1];
     const auto& b=p.body[inTherapy];
-    if(state.extraPool || !state.present[2] || !ready(1) || sessionEpoch!=epoch.load() || strcmp(sessionId,p.identity) ||
-       !b.active || !b.enabled || !b.gas || b.mode!=2 || b.target!=sessionTarget || strcmp(b.source,source) ||
-       (autoJets && (p.body[1].target!=standbyTarget || p.body[1].mode!=standbyMode)) ||
-       (state.airQueued && p.blowerOn)){
-        cancelSession();
+    if(p.result==PanelResult::Tcp || p.result==PanelResult::Timeout ||
+       p.result==PanelResult::Disconnected){
+        pauseJets();
         return;
     }
-    if(uxQueueMessagesWaiting(requests) || submitting.load())return;
+    const uint32_t currentEpoch=epoch.load();
+    if(state.extraPool || !state.present[2] || strcmp(sessionId,p.identity) ||
+       p.result==PanelResult::Ambiguous || (sessionEpoch!=currentEpoch && !rejoining)){
+        if(state.warming)jetsNote("Auto jets cancelled");
+        cancelSession(9);
+        return;
+    }
+    if(!ready(1) || (rejoining && state.generation!=currentEpoch) ||
+       !b.active || !b.enabled || !b.gas || b.mode!=2 || b.target!=sessionTarget || strcmp(b.source,source) ||
+       (autoJets && (p.body[1].active || !p.body[1].gas || !p.blower.known || p.blowerOn ||
+           p.body[1].target!=standbyTarget || p.body[1].mode!=standbyMode ||
+           strcmp(standbySource,p.body[1].source))) ||
+       (state.airQueued && p.blowerOn)){
+        if(state.warming)jetsNote("Auto jets cancelled");
+        cancelSession(5);
+        return;
+    }
+    if(pausedJets)jetsEvent(3);
+    pausedJets=rejoining=false;
+    verifiedAt=p.sampledMs;
+    sessionEpoch=currentEpoch;
+    if(uxQueueMessagesWaiting(requests) || submitting.load() || cancelRequested.load())return;
     writeEpoch=sessionEpoch;
     if(autoJets && waterline::readyForJets(p,sessionTarget)){
-        autoJets=false;
+        jetsEvent(4);
         perform({Control::JetsOn,2},true);
     }else if(inTherapy && state.airQueued){
         if(elapsed(millis(),airDeadline)){state.airQueued=false;message("Air queue expired");}

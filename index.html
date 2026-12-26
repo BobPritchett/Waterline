@@ -43,7 +43,7 @@
  <div class="studio">
   <div class="hardware">
    <div class="studio-head"><strong>ELECROW 1.28″</strong><span>240 × 240</span></div>
-   <div class="device" tabindex="0" role="group" aria-label="Rotary display. Arrow keys rotate. Use the Press display button for a mechanical click. Escape goes back. T edits temperature, J toggles Master Spa jets, A toggles Air, L opens Lights.">
+   <div class="device" tabindex="0" role="group" aria-label="Rotary display. Arrow keys rotate. Tap a control or click empty glass to press the display. Escape goes back. T edits temperature, J toggles Master Spa jets, A toggles Air, L opens Lights.">
     <div class="rim"></div>
     <canvas width="480" height="480" role="img" aria-label="Round display"></canvas>
    </div>
@@ -81,6 +81,16 @@
    <div class="demo-tools">
     <div class="studio-head"><b>Demo time</b><span class="clock"></span><select class="speed" aria-label="Simulation speed"><option value="1">Real time</option><option value="60">60× speed</option><option value="300">300× speed</option></select></div>
     <div class="jumps"><button class="near">Skip to jets</button><button class="skip">Skip to target</button><button class="reset">Reset demo</button></div>
+    <details class="experiments">
+     <summary>Heating &amp; connection tests</summary>
+     <div class="jumps"><button class="cold">Cold evening</button><button class="linkTest">Disconnect</button><button class="advance">+1 min</button></div>
+     <p class="sim-state"></p>
+     <div class="jumps"><button class="export-log">Export events</button><button class="import-log">Load heating CSV</button>
+      <input type="file" class="history-file" hidden accept=".csv,text/csv">
+     </div>
+     <p class="import-result" role="status"></p>
+     <div class="event-list"></div>
+    </details>
    </div>
   </div>
   <aside class="phone-bay" aria-label="Simulated phone" hidden>

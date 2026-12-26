@@ -45,6 +45,11 @@
 .jumps{margin-top:13px;flex-wrap:wrap;gap:8px}
 .jumps button{font-size:13px;padding:7px 11px}
 .jumps .reset{margin-left:auto;border:0;background:none;color:var(--accent)}
+.experiments{margin-top:12px;color:#365168;font-size:13px}
+.experiments summary{cursor:pointer;color:#006771;font-weight:600;padding-block:6px}
+.experiments .jumps{margin-top:6px}
+.experiments p:not(:empty){margin:8px 0;line-height:1.45;font-size:13px}
+.experiments .event-list{white-space:pre-line;line-height:1.6;font-variant-numeric:tabular-nums}
 .studio button:disabled{opacity:.5;cursor:default}
 .studio button:hover:not(:disabled){box-shadow:inset 0 0 0 2px #61b4c8}
 .studio button:active:not(:disabled){transform:translateY(1px)}

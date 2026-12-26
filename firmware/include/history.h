@@ -7,6 +7,12 @@ bool historyTimeValid(time_t utc,uint32_t ms);
 void updateHistory(Model& model, uint32_t ms, time_t utc);
 bool historyWritable();
 int recoveredMinutes();
+// Mode slots are pool, shared spa, separate filtration (or second pool), therapy.
+int heatingSamples(int mode);
+// One UI-thread transfer at a time. Offsets stay relative to its start.
+int beginHistoryExport();
+enum class HistoryRead { Missing, Present, Overwritten };
+HistoryRead historySample(int offset,uint32_t& utcMinute,int mode,float& waterF,float& airF,float& targetF,int& demand);
 bool historyTests();  // Synthetic data only, no flash access
 
 struct HistoryPoint {

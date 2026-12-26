@@ -1,5 +1,6 @@
 #include "connectivity.h"
 #include "panel.h"
+#include "events.h"
 #include "names.h"
 #include <WiFi.h>
 #include <ESPmDNS.h>
@@ -46,11 +47,16 @@ struct Request {
 std::atomic<bool> submitting{false},simulating{false};
 std::atomic<uint32_t> epoch{0};
 std::atomic<bool> closing{false},forgetRequested{false};
+std::atomic<bool> cancelRequested{false};
 uint32_t writeEpoch=0;
 bool allowed(){
     return WiFi.isConnected() && !simulating.load() && epoch.load()==writeEpoch;
 }
 QueueHandle_t requests;
+bool autoAllowed(){
+    return allowed() && !cancelRequested.load() && !submitting.load() &&
+           !uxQueueMessagesWaiting(requests);
+}
 SemaphoreHandle_t mutex;
 Model shared;
 // Only one manual action can be in flight. Retain what the user confirmed
@@ -178,6 +184,8 @@ class Worker {
     }
     bool trying=false, connecting=false, online=false, mdnsReady=false;
     uint32_t timeout=0, retryAt=0, backoff=2000, setupUntil=0, pollAt=0, browseAt=0;
+    uint32_t extraAt=0;
+    bool extraPending=false;
     WebServer web{80};
     String choices;
     uint32_t found[4]{};
@@ -194,7 +202,7 @@ class Worker {
     void startAP(bool namesOnly=false){
         if(state.setup || trying) return;
         ++epoch;
-        forget();closing=false;state.usbResult=0;
+        forget();invalidateInventories();closing=false;state.usbResult=0;
         if(connecting){connecting=false;WiFi.disconnect(false,false,250);}
         state.namesOnly=namesOnly;
         // One random WPA2 password per session, verified again on form submission.
@@ -237,7 +245,10 @@ class Worker {
     }
     void offline(){
         ++epoch;
-        forget();
+        if(state.setup || trying)forget();
+        else linkInterrupted();
+        invalidateInventories();
+        extraPending=false;
         online=false;
         state.associated=state.hasIP=state.mdns=false;
         state.candidates=n=0;
@@ -299,6 +310,9 @@ class Worker {
     }
     void onConnected(){
         online=true;connecting=false;
+        if(WiFi.SSID()!=saved.login.ssid)forget();
+        invalidateInventories();
+        extraPending=false;
         backoff=2000;
         pollAt=browseAt=millis();
         status("Connected + IP");
@@ -378,58 +392,95 @@ class Worker {
         state.candidates=n;
         browseAt=millis()+300000;
     }
-    void poll(){
+    // The normal round still verifies both roles every 15 s. Only insert
+    // a Master Spa sample halfway through a round near the jet transition.
+    void poll(bool extra=false){
+        extraPending=false;
+        uint32_t started=millis();
+        if(extra && (!fastPollNeeded() || !address[1] || started-state.panels[1].sampledMs<3500 ||
+                     elapsed(started+3500,pollAt)))return;
         uint32_t generation=epoch.load();
-        pollAt=millis()+(state.warming||state.airQueued?6000:15000);
-        if(elapsed(millis(),browseAt)) browse();
+        if(!extra){
+            pollAt=started+15000;
+            if(elapsed(started,browseAt))browse();
+        }
         uint32_t candidates[6]{};
-        int count=n;
-        memcpy(candidates,found,n*sizeof(uint32_t));
-        for(uint32_t ip:saved.site.ip){
-            bool dup=false;
-            for(int j=0;j<count;j++)dup|=candidates[j]==ip;
-            if(ip && !dup)candidates[count++]=ip;
+        int count=0;
+        if(extra)candidates[count++]=address[1];
+        else{
+            count=n;
+            memcpy(candidates,found,n*sizeof(uint32_t));
+            for(uint32_t ip:saved.site.ip){
+                bool dup=false;
+                for(int j=0;j<count;j++)dup|=candidates[j]==ip;
+                if(ip && !dup)candidates[count++]=ip;
+            }
         }
         PanelResult outcome[2]={PanelResult::Searching,PanelResult::Searching};
+        uint32_t duration[2]{}, nextAddress[2]{};
         bool seen[2]{};
-        bool required[]={bool(saved.mask&1),bool(saved.mask&4)};
+        bool required[]={!extra && bool(saved.mask&1),bool(saved.mask&4)};
         for(int j=0;j<count;j++){
-            if(uxQueueMessagesWaiting(requests)||forgetRequested.load()){
+            if(uxQueueMessagesWaiting(requests)||forgetRequested.load()||cancelRequested.load()){
                 pollAt=millis();
                 return;
             }
-            if(j>=n && (seen[0]||!required[0]) && (seen[1]||!required[1]))break;
+            if(!extra && j>=n && (seen[0]||!required[0]) && (seen[1]||!required[1]))break;
             if(!WiFi.isConnected())return;
             uint32_t ip=candidates[j];
-            int hint=ip==saved.site.ip[0]?0:ip==saved.site.ip[1]?1:-1;
+            int hint=extra?1:ip==address[0]?0:ip==address[1]?1:
+                     ip==saved.site.ip[0]?0:ip==saved.site.ip[1]?1:-1;
             Panel p;
-            auto result=readPanel(IPAddress(ip),p);
+            uint32_t began=millis();
+            bool known=hint>=0 && address[hint]==ip && state.generation==generation &&
+                       state.panels[hint].result==PanelResult::Ok;
+            auto result=known?monitorPanel(IPAddress(ip),p,hint):readPanel(IPAddress(ip),p);
+            uint32_t took=millis()-began;
+            if(hint>=0 && !seen[hint])duration[hint]=took;
             if(result!=PanelResult::Ok){
                 if(hint>=0&&!seen[hint])outcome[hint]=result;
                 continue;
             }
             int role=identify(saved.site,p.identity);
-            if(role<0 || !matchesLayout(saved,role,p)){
+            if(role<0 || !matchesLayout(saved,role,p) || (extra && role!=1)){
                 if(hint>=0&&!seen[hint])outcome[hint]=PanelResult::Ambiguous;
                 continue;
             }
             if(seen[role]) {outcome[role]=PanelResult::Ambiguous;continue;}
             seen[role]=true;
-            address[role]=ip;
+            duration[role]=took;
+            nextAddress[role]=ip;
             p.controllable &= layoutHint(p)==role;
             p.sampledMs=millis();
             p.result=outcome[role]=PanelResult::Ok;
-            state.panels[role]=p;
+            // Stage the round until duplicates and epoch changes are ruled out.
+            // No phone setup can be in progress while the worker polls.
+            review.panels[role]=p;
         }
+        if(generation!=epoch.load()){linkInterrupted();pollAt=millis();return;}
         for(int i=0;i<2;i++){
+            if(!required[i])continue;
+            if(!seen[i] && outcome[i]==PanelResult::Searching && address[i])
+                outcome[i]=PanelResult::Disconnected;
+            if(outcome[i]==PanelResult::Ok){
+                state.panels[i]=review.panels[i];
+                address[i]=nextAddress[i];
+            }else{
+                state.panels[i].controllable=false;
+                invalidateInventories(i);
+                browseAt=pollAt;
+            }
             state.panels[i].result=outcome[i];
-            if(outcome[i]!=PanelResult::Ok)state.panels[i].controllable=false;
-            if(required[i]&&!seen[i])browseAt=pollAt;
+            eventLog(EventKind::Poll,i,int(outcome[i]),duration[i],state.rssi);
         }
-        if(generation!=epoch.load()){forget();pollAt=millis();return;}
+        if(!extra && elapsed(millis()+1000,pollAt))pollAt=millis()+1000;
         applyLabels(state,saved);
         state.generation=generation;
         afterPoll();
+        if(!extra && fastPollNeeded()){
+            extraAt=started+7500;
+            extraPending=true;
+        }
         publish();
     }
     void handle(Request& r){
@@ -441,6 +492,7 @@ class Worker {
                 perform(r.intent);
             else {
                 if(r.intent.view==2&&(r.intent.action==Control::Stop||r.intent.action==Control::JetsOff))cancelSession();
+                eventLog(EventKind::Refused,r.intent.view,int(r.intent.action),r.intent.value);
                 state.lastView=r.intent.view;state.controlResult=2;
                 message(r.intent.action==Control::Stop||r.intent.action==Control::JetsOff?"Check Pentair app":"State changed");
             }
@@ -471,7 +523,7 @@ class Worker {
             pollAt=millis();
             break;
         case Retry:
-            if(saved.login.ssid[0]&&!trying&&!state.setup)connect(false);
+            if(saved.login.ssid[0]&&!trying&&!state.setup){forget();connect(false);}
             break;
         case Configure:
             if(!trying && state.setup && !state.namesOnly && !closing){
@@ -503,6 +555,11 @@ public:
             // when a long TCP transaction or Wi-Fi scan is in flight.
             if(closing.load() && state.setup){Request stop{Stop,{}};handle(stop);}
             if(forgetRequested.exchange(false)){forget();pollAt=millis();}
+            if(cancelRequested.exchange(false) && state.warming){
+                cancelSession();
+                jetsNote("Auto jets cancelled");
+            }
+            expireAutomation();
             while(xQueueReceive(requests,&r,0))handle(r);
             if(state.setup){
                 state.phoneJoined=WiFi.softAPgetStationNum()>0;
@@ -511,12 +568,22 @@ public:
             }
             link();
             if(online && state.generation!=epoch.load()){
-                forget();
-                for(auto& p:state.panels)p.controllable=false;
+                linkInterrupted();
+                invalidateInventories();
+                extraPending=false;
+                state.generation=epoch.load();
+                for(auto& p:state.panels){
+                    p.controllable=false;
+                    p.result=PanelResult::Searching;
+                }
+                pollAt=browseAt=millis();
             }
             if(state.feedback[0] && elapsed(millis(),feedbackUntil))state.feedback[0]=0;
             publish();
-            if(online&&!state.setup&&elapsed(millis(),pollAt))poll();
+            if(online&&!state.setup){
+                if(elapsed(millis(),pollAt))poll();
+                else if(extraPending && elapsed(millis(),extraAt))poll(true);
+            }
             delay(25);
         }
     }
@@ -545,6 +612,7 @@ void syncNetwork(Model& m){
 void setSimulating(bool demo){
     if(simulating.exchange(demo)!=demo){++epoch;forgetRequested=true;}
 }
+void cancelAutoJets(){cancelRequested=true;}
 bool submitControl(const Model& m,Intent intent){
     if(intent.view<0 || intent.view>2 || intent.action==Control::None ||
        simulating.load() || !m.present[intent.view] || m.setup || m.busy || !m.hasIP)return false;

@@ -3,31 +3,58 @@
 #include "connectivity.h"
 #include "history.h"
 #include "panel.h"
+#include "events.h"
 #include <mbedtls/sha256.h>
 #include <esp_system.h>
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
+#include <Preferences.h>
 
 SET_LOOP_TASK_STACK_SIZE(24576);
 namespace {
-constexpr char build[]="WL-1.2.1-r1";
+constexpr auto& build=firmwareBuild;
+// UI preferences live separately from the controller bindings, login and
+// worker. Saving a start temperature never queues an equipment intention.
+Preferences defaults;
+uint8_t starts[4]={89,104,104,89};
+const char* keys[]={"pool","spa","filtration","pool2"};
+int targetSlot(int view,bool extra){return view==2 && extra?3:view;}
 Model live;
 UiOutput output;
 bool touchOk, protocolOk, logOk, mappingOk, uiOk;
 uint32_t actions=0, taps=0, pushes=0;
 
+// One allocator snapshot per second for both the dial and the USB report.
+// The allocator tracks low watermarks even between our samples.
+const DeviceHealth& deviceHealth(){
+    static DeviceHealth sample{UINT64_MAX};
+    const uint64_t seconds=esp_timer_get_time()/1000000;
+    if(sample.uptimeSec!=seconds){
+        multi_heap_info_t info{};
+        heap_caps_get_info(&info,MALLOC_CAP_INTERNAL);
+        sample={seconds,info.total_free_bytes,info.minimum_free_bytes,info.largest_free_block};
+    }
+    return sample;
+}
+
 void health(){
-    Serial.printf("WL %s up=%lu boot=%d touch=%d tests=%d%d%d%d wifi=%d ip=%d mdns=%d found=%d panels=%d,%d time=%d log=%d days=%d demo=%d inputs=%lu heap=%u stack=%u setup=%d recovered=%d taps=%lu pushes=%lu usbResult=%d\n",
-        build,millis()/1000,int(esp_reset_reason()),touchOk,protocolOk,logOk,mappingOk,uiOk,
+    const auto& device=deviceHealth();
+    Serial.printf("WL %s up=%llu boot=%d touch=%d tests=%d%d%d%d wifi=%d ip=%d mdns=%d found=%d panels=%d,%d time=%d log=%d days=%d demo=%d inputs=%lu heap=%u stack=%u setup=%d recovered=%d taps=%lu pushes=%lu usbResult=%d\n",
+        build,(unsigned long long)device.uptimeSec,int(esp_reset_reason()),touchOk,protocolOk,logOk,mappingOk,uiOk,
         live.associated,live.hasIP,live.mdns,live.candidates,int(live.panels[0].result),
         int(live.panels[1].result),live.clockValid,historyWritable(),historyDays(),output.demo,actions,
-        ESP.getFreeHeap(),unsigned(uxTaskGetStackHighWaterMark(nullptr)),live.setup,recoveredMinutes(),taps,pushes,live.usbResult);
+        unsigned(device.freeBytes),unsigned(uxTaskGetStackHighWaterMark(nullptr)),live.setup,recoveredMinutes(),taps,pushes,live.usbResult);
     auto& a=live.panels[0];auto& b=live.panels[1];
     Serial.printf("WL ctrl=%d%d gas=%d%d%d%d lights=%d%d%d blower=%d%d busy=%d done=%lu result=%d warm=%d queued=%d view=%d\n",
         a.controllable,b.controllable,a.body[0].gas,a.body[1].gas,b.body[0].gas,b.body[1].gas,
         a.lights[0].known,a.lights[1].known,b.lights[1].known,a.blower.known,b.blower.known,
         live.busy,live.completed,live.controlResult,live.warming,live.airQueued,live.lastView);
-    Serial.printf("WL screen=%d brightness=%d present=%d%d%d properties=%d%d naming=%d verify=%d uiTest=%d\n",
+    Serial.printf("WL screen=%d brightness=%d present=%d%d%d properties=%d%d naming=%d verify=%d uiTest=%d minHeap=%u largest=%u fragPct=%d events=%d stored=%d dropped=%u learned=%d,%d,%d,%d\n",
         output.view,int(output.brightness),live.present[0],live.present[1],live.present[2],
-        !!live.panels[0].property[0],!!live.panels[1].property[0],live.namesOnly,live.reviewing,uiFailureLine);
+        !!live.panels[0].property[0],!!live.panels[1].property[0],live.namesOnly,live.reviewing,uiFailureLine,
+        unsigned(device.minimumBytes),unsigned(device.largestBytes),device.fragmentation(),
+        live.events,int(live.eventStorage),eventsDropped(),heatingSamples(0),heatingSamples(1),
+        heatingSamples(2),heatingSamples(3));
 }
 
 // Compare observations with the PC monitor without logging telemetry or identifiers.
@@ -47,7 +74,9 @@ void compare(){
         Serial.println();
     }
 }
-void frame();
+enum class Preview { Live,Device,Help,Video,About,Notices,Warmup };
+void frame(Preview page=Preview::Live);
+bool privateScreen=true;
 void usb(){
     static char line[1024];
     static size_t used=0;
@@ -67,7 +96,17 @@ void usb(){
         }
         if(!overflow){
             if(!strcmp(line,"STATUS"))health();
+            else if(!strcmp(line,"EXPORT EVENTS") || !strcmp(line,"EXPORT HISTORY")){
+                if(!privateScreen && !live.setup)startExport(line[7]=='H');
+                else Serial.println("WL EXPORT ABORT");
+            }
             else if(!strcmp(line,"FRAME"))frame();
+            else if(!strcmp(line,"FRAME DEVICE"))frame(Preview::Device);
+            else if(!strcmp(line,"FRAME HELP"))frame(Preview::Help);
+            else if(!strcmp(line,"FRAME VIDEO"))frame(Preview::Video);
+            else if(!strcmp(line,"FRAME ABOUT"))frame(Preview::About);
+            else if(!strcmp(line,"FRAME NOTICES"))frame(Preview::Notices);
+            else if(!strcmp(line,"FRAME WARMUP"))frame(Preview::Warmup);
             else if(!strcmp(line,"COMPARE"))compare();
             else if(!strcmp(line,"REJOIN") && !reconnectWifi())Serial.println("WL busy");
             else if(!strncmp(line,"SETUP ",6)){
@@ -79,12 +118,27 @@ void usb(){
     }
 }
 // Never expose setup credentials over USB, including via display diagnostics.
-bool privateScreen=true;
 uint32_t refusedAt=0;
-void frame(){
+void frame(Preview page){
     if(privateScreen || live.setup || !Serial)return;
+    bool deviceOnly=page!=Preview::Live;
+    // Read-only preview uses the same renderer without navigating the live
+    // dial or changing what a physical press would do.
+    LGFX_Sprite preview;
+    if(deviceOnly){
+        const auto device=deviceHealth();
+        preview.setPsram(true);
+        preview.setColorDepth(16);
+        if(!preview.createSprite(240,240))return;
+        preview.setTextWrap(false,false);
+        if(page==Preview::Device)drawDevicePage(preview,device);
+        if(page==Preview::Help)drawHelpPreview(preview,live);
+        if(page==Preview::Video)drawVideoPage(preview);
+        if(page==Preview::About || page==Preview::Notices)drawAboutPage(preview,page==Preview::Notices);
+        if(page==Preview::Warmup)drawWarmupPreview(preview);
+    }
     Serial.println("FRAME 240 240 RGB565BE");
-    const uint8_t* row=static_cast<const uint8_t*>(canvas.getBuffer());
+    const uint8_t* row=static_cast<const uint8_t*>((deviceOnly?preview:canvas).getBuffer());
     for(int y=0;y<240;y++,row+=480)if(Serial.write(row,480)!=480)break;
 }
 
@@ -154,6 +208,13 @@ void setup(){
         showBoard(output.rgb);
         while(true){health();delay(2000);}
     }
+    beginEvents(int(esp_reset_reason()));
+    if(defaults.begin("wl-start",false)){
+        for(int i=0;i<4;++i){
+            auto saved=defaults.getUChar(keys[i],starts[i]);
+            if(saved>=40 && saved<=104)starts[i]=saved;
+        }
+    }
     startNetwork();
     beginHistory();
 }
@@ -165,12 +226,16 @@ void loop(){
     if(in.push)pushes++;
     if(in.x>=0)taps++;
     usb();
+    pumpExport(privateScreen || live.setup);
     if(millis()-last>=70 || changed){
         syncNetwork(live);
+        for(int i=0;i<3;++i)live.heatTo[i]=starts[targetSlot(i,live.extraPool)];
+        live.device=deviceHealth();
         last=millis();
         time_t now=time(nullptr);
         live.clockValid=historyTimeValid(now,last);
         updateHistory(live,last,live.clockValid?now:0);
+        serviceEvents(live);
         static uint32_t guardUntil=0, waitingSince=0;
         if(refusedAt && last-refusedAt>=2200)refusedAt=0;
         if(refusedAt){
@@ -191,7 +256,18 @@ void loop(){
             if(int32_t(guardUntil-last)>0)in={};
             drawUI(canvas,live,in.turn,in.push,in.x,in.y,last,output);
             setSimulating(output.demo);
-            if(!output.demo && output.intent.action!=Control::None && !submitControl(live,output.intent))refusedAt=last;
+            if(!output.demo && output.defaultView>=0 && output.defaultView<3 &&
+               live.present[output.defaultView] && output.defaultTarget>=40 && output.defaultTarget<=104){
+                int i=targetSlot(output.defaultView,live.extraPool);
+                int target=output.defaultTarget;
+                if(starts[i]!=target && defaults.putUChar(keys[i],target)!=1)refusedAt=last;
+                else starts[i]=target;
+            }
+            if(!output.demo && output.cancelJets)cancelAutoJets();
+            if(!output.demo && output.intent.action!=Control::None && !submitControl(live,output.intent)){
+                eventLog(EventKind::Refused,output.intent.view,int(output.intent.action));
+                refusedAt=last;
+            }
             if(!output.demo && output.renameView>=0 && !renameDial(output.renameView,output.rename))refusedAt=last;
             if(!output.demo && (output.startSetup||output.editNames)){
                 if(setupWifi(true,output.editNames))waitingSince=last;
@@ -204,7 +280,7 @@ void loop(){
             brightness=output.brightness;
             ledcWrite(46,188*brightness/100);
         }
-        if(last-reported>=5000){reported=last;if(Serial)health();}
+        if(last-reported>=5000 && !exporting()){reported=last;if(Serial)health();}
     }
     delay(4);
 }

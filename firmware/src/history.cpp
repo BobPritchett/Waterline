@@ -1,8 +1,11 @@
 #include "history.h"
+#include "forecast.h"
 
+#ifndef WATERLINE_HISTORY_HOST_TEST
 #include <esp_crc.h>
 #include <esp_heap_caps.h>
 #include <esp_partition.h>
+#endif
 #include <memory>
 #include <new>
 #include <stddef.h>
@@ -40,6 +43,8 @@ struct Observation {
     float water;
 };
 
+forecast::Learner* learner=nullptr;
+
 // All ages use unsigned elapsed milliseconds. Wall time can step at NTP
 // sync, and millis() wraps during normal unattended use.
 struct Trend {
@@ -52,14 +57,18 @@ struct Trend {
     char source[16];
     int eta = -1;
     bool stalled = false;
+    float etaTarget=NAN;
+    bool nearTarget=false,estimated=false;
 
     void resetRun() {
         count = 0;
         eta = -1;
         stalled = false;
+        etaTarget=NAN;
+        nearTarget=estimated=false;
     }
 
-    void observe(const Body& b, uint32_t at, bool master) {
+    void observe(const Body& b, uint32_t at, bool master, const Panel* panel=nullptr, int index=-1) {
         if (!b.active || !validTemp(b.temp)) {
             resetRun();
             return;
@@ -94,25 +103,38 @@ struct Trend {
         while (at - points[recent].ms > 900000) ++recent;
         int baseline = recent - (at - points[recent].ms < 900000);
         stalled = master && baseline >= 0 && b.temp <= points[baseline].water;
-        if (count < 6 || at - points[0].ms < 300000 ||
-            b.temp <= points[0].water || b.temp <= points[recent].water) return;
+        float slope=fit(recent);
+        if (panel && learner && index>=0) {
+            auto estimate=learner->predict(index,panel->fahrenheit(b.temp),panel->fahrenheit(panel->air),
+                panel->fahrenheit(b.target),slope*(panel->celsius ? 108.f : 60.f),
+                (at-points[0].ms)/1000.f,stalled,b.temp>points[0].water);
+            etaTarget=estimate.goal;
+            estimated=estimate.learned;
+            nearTarget=estimate.nearTarget;
+            if (nearTarget) stalled=false;
+            eta=estimate.seconds;
+        } else if (slope > 0) {
+            float seconds = (b.target - b.temp) / slope;
+            if (seconds >= 1 && seconds <= 86400) eta = lroundf(seconds);
+        }
+    }
 
+    float fit(int recent) const {
+        const uint32_t at=last.ms;
+        if (count < 6 || at - points[0].ms < 300000 ||
+            last.water <= points[0].water || last.water <= points[recent].water) return 0;
         // Regress on seconds relative to this observation to avoid epoch
         // precision loss. A flat, negative or very slow fit has no ETA.
         float x = 0, y = 0, xx = 0, xy = 0;
         for (int i = 0; i < count; ++i) {
             float dt = -float(at - points[i].ms) / 1000;
-            float dy = points[i].water - b.temp;
+            float dy = points[i].water - last.water;
             x += dt;
             y += dy;
             xx += dt * dt;
             xy += dt * dy;
         }
-        float slope = (count * xy - x * y) / (count * xx - x * x);
-        if (slope > 0) {
-            float seconds = (b.target - b.temp) / slope;
-            if (seconds >= 1 && seconds <= 86400) eta = lroundf(seconds);
-        }
+        return (count * xy - x * y) / (count * xx - x * x);
     }
 
     void display(Body& b, uint32_t now) {
@@ -122,6 +144,9 @@ struct Trend {
         b.ageSec = known ? int(age / 1000) : -1;
         b.etaSec = eta > int(age / 1000) ? eta - int(age / 1000) : -1;
         b.stalled = stalled;
+        b.nearTarget=nearTarget;
+        b.etaTarget=etaTarget;
+        b.estimated=estimated;
     }
 };
 
@@ -131,7 +156,7 @@ struct PanelTrend {
     uint32_t previous = 0;
     char identity[65] = {};
 
-    bool update(Panel& p, uint32_t ms, bool master) {
+    bool update(Panel& p, uint32_t ms, bool master, int panel=-1) {
         bool fresh = p.result == PanelResult::Ok && ms - p.sampledMs <= 90000;
         if (fresh && (p.celsius != celsius || strcmp(p.identity, identity))) {
             seen = false;
@@ -148,8 +173,15 @@ struct PanelTrend {
             previous = p.sampledMs;
         }
         for (int i = 0; i < 2; ++i) {
-            if (!fresh) modes[i].resetRun();
-            if (added) modes[i].observe(p.body[i], p.sampledMs, master);
+            if (!fresh && (ms-p.sampledMs>90000 ||
+                    (p.result!=PanelResult::Tcp && p.result!=PanelResult::Timeout)))
+                modes[i].resetRun();
+            if (added) {
+                int index=panel<0 ? -1 : 2*panel+i;
+                if (index>=0 && learner)
+                    learner->profile[index].bind(forecast::Metadata::tag(p,panel==1 && !master));
+                modes[i].observe(p.body[i],p.sampledMs,master,&p,index);
+            }
             modes[i].display(p.body[i], ms);
         }
         return added;
@@ -164,6 +196,16 @@ struct Minute {
     uint32_t utc; // UTC minute since epoch
     int16_t water[4], air[2]; // tenths
     uint8_t second[2], present, celsius;
+
+    forecast::Reading reading(int mode,const forecast::Metadata& metadata) const {
+        int panel=mode/2;
+        auto value=[&](int16_t t) -> float {
+            if (t==Missing || !(present & (1<<panel))) return NAN;
+            return celsius & (1<<panel) ? t*0.18f+32 : t*0.1f;
+        };
+        return {utc*60+second[panel],value(water[mode]),value(air[panel]),
+                metadata.target(mode),metadata.demand(mode),metadata.site[panel]};
+    }
 
     void capture(int panel, const Panel& p, uint8_t secondOfMinute) {
         auto encode = [](float t) -> int16_t {
@@ -198,7 +240,7 @@ constexpr int PartitionSize = 2 * 1024 * 1024;
 struct Block {
     uint32_t magic;
     Minute rows[2];
-    uint8_t reserved[16];
+    forecast::Metadata metadata[2];
     uint32_t checksum;
 
     uint32_t crc() const {
@@ -222,19 +264,35 @@ constexpr int PerSector = SectorSize / sizeof(Block);
 // reboot or a backward time correction. Omit completely offline minutes.
 struct Log {
     Minute* rows = nullptr;
+    forecast::Metadata* meta = nullptr;
+    forecast::Learner* training = nullptr;
     int capacity = 0, count = 0, start = 0;
+    uint32_t retired = 0;
     int nextSlot = 0, pending = 0;
     const esp_partition_t* flash = nullptr;
     bool used[PartitionSize / SectorSize] = {};
 
     Minute& at(int i) { return rows[(start + i) % capacity]; }
+    forecast::Metadata& metadata(int i) { return meta[(start+i)%capacity]; }
 
-    void append(const Minute& row) {
+    void append(const Minute& row,forecast::Metadata data={}) {
         if (count == capacity) {
+            ++retired;
             start = (start + 1) % capacity;
             --count;
         }
+        if (meta) metadata(count)=data;
         at(count++) = row;
+    }
+
+    void learn(int index) {
+        if (!training || !meta) return;
+        // Process Therapy before clearing an inactive Filtration run.
+        for (int mode=3;mode>=0;--mode) {
+            auto r=at(index).reading(mode,metadata(index));
+            const auto& filtration=training->profile[2];
+            training->profile[mode].observe(r,mode==3 && filtration.site==r.site ? &filtration.run : nullptr);
+        }
     }
 
     int lowerBound(uint32_t minute) {
@@ -269,8 +327,13 @@ struct Log {
         for (int n = 0; n < slots; ++n) {
             const Block& block = image[(nextSlot + n) % slots];
             if (!block.valid()) continue;
-            for (const Minute& row : block.rows)
-                if (!count || row.utc > at(count-1).utc) append(row);
+            for (int i=0;i<2;++i) {
+                const auto& row=block.rows[i];
+                if (!count || row.utc > at(count-1).utc) {
+                    append(row,block.metadata[i]);
+                    learn(count-1);
+                }
+            }
         }
         // At sector boundaries the writer reclaims the entire oldest
         // sector. Within a sector it may only program untouched slots.
@@ -285,6 +348,10 @@ struct Log {
         block.magic = Magic;
         block.rows[0] = at(count-2);
         block.rows[1] = at(count-1);
+        if (meta) {
+            block.metadata[0]=metadata(count-2);
+            block.metadata[1]=metadata(count-1);
+        }
         block.checksum = block.crc();
         size_t offset = nextSlot * sizeof(Block);
         int sector = nextSlot / PerSector;
@@ -307,12 +374,14 @@ struct Log {
         }
         if (pending == 2 && minute > at(count-1).utc) {
             if (flash && !flush()) flash = nullptr;
+            learn(count-2);
+            learn(count-1);
             pending = 0;
         }
         return changed;
     }
 
-    bool capture(uint32_t minute, uint8_t second, int panel, const Panel& p) {
+    bool capture(uint32_t minute, uint8_t second, int panel, const Panel& p, bool extraPool=false) {
         if (!rows || !minute) return false;
         if (!count || minute > at(count-1).utc) {
             Minute row{};
@@ -323,12 +392,21 @@ struct Log {
         Minute& row = at(count-1);
         if (!pending || row.utc != minute || row.present & (1 << panel)) return false;
         row.capture(panel, p, second);
+        if (meta) metadata(count-1).capture(panel,p,extraPool);
         return true;
     }
 };
 
 PanelTrend trends[2];
 Log logbook;
+// Only the last two minutes can still change or be dropped on clock correction.
+// Freeze those and follow the committed rows as older slots are reused.
+struct HistorySnapshot {
+    uint32_t retired;
+    int committed, count;
+    Minute rows[2];
+    forecast::Metadata meta[2];
+} snapshot{};
 HistoryPoint* points = nullptr;
 HistoryDay view{};
 constexpr int MaxMinutes = 1500; // 25 h fallback day
@@ -347,6 +425,13 @@ bool beginHistory() {
     logbook.capacity = 2 * Slots;
     logbook.rows = static_cast<Minute*>(heap_caps_malloc(logbook.capacity * sizeof(Minute), caps));
     if (!logbook.rows) return false;
+    // Leave the existing log and live trend fit operational even when PSRAM
+    // cannot hold the optional predictor. No heap allocations in the hot path.
+    logbook.meta=static_cast<forecast::Metadata*>(heap_caps_malloc(logbook.capacity*sizeof(forecast::Metadata),caps));
+    if (logbook.meta) {
+        void* memory=heap_caps_malloc(sizeof(forecast::Learner),caps);
+        if (memory) learner=logbook.training=new (memory) forecast::Learner{};
+    }
     const auto* flash = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
         static_cast<esp_partition_subtype_t>(0x40), "waterlog");
     if (!flash || flash->size != PartitionSize || flash->encrypted) return false;
@@ -366,6 +451,36 @@ bool historyWritable() {
 }
 
 int recoveredMinutes() { return recovered; }
+int heatingSamples(int mode) {
+    return learner && mode>=0 && mode<4 ? learner->profile[mode].count : 0;
+}
+int beginHistoryExport() {
+    snapshot.retired=logbook.retired;
+    snapshot.count=logbook.count;
+    snapshot.committed=logbook.count-logbook.pending;
+    for(int i=0;i<logbook.pending;++i){
+        snapshot.rows[i]=logbook.at(snapshot.committed+i);
+        snapshot.meta[i]=logbook.meta?logbook.metadata(snapshot.committed+i):forecast::Metadata{};
+    }
+    return snapshot.count;
+}
+HistoryRead historySample(int offset,uint32_t& utcMinute,int mode,float& waterF,float& airF,float& targetF,int& demand) {
+    if (offset<0 || offset>=snapshot.count || mode<0 || mode>=4) return HistoryRead::Missing;
+    int tail=offset-snapshot.committed;
+    uint32_t skipped=logbook.retired-snapshot.retired;
+    if(tail<0 && uint32_t(offset)<skipped) return HistoryRead::Overwritten;
+    int index=tail<0 ? offset-int(skipped) : 0;
+    const auto& row=tail>=0 ? snapshot.rows[tail] : logbook.at(index);
+    if (!(row.present & (1<<(mode/2)))) return HistoryRead::Missing;
+    const auto r=row.reading(mode,tail>=0 ? snapshot.meta[tail] :
+                             logbook.meta ? logbook.metadata(index) : forecast::Metadata{});
+    utcMinute=row.utc;
+    waterF=r.water;
+    airF=r.air;
+    targetF=r.target;
+    demand=r.demand;
+    return HistoryRead::Present;
+}
 
 bool historyTimeValid(time_t utc,uint32_t ms){
     static JournalClock clock;
@@ -377,10 +492,10 @@ void updateHistory(Model& model, uint32_t ms, time_t utc) {
     if (minute && logbook.advance(minute)) {datesChanged=true;cachedDay=-1;}
     for (int i = 0; i < 2; ++i) {
         Panel& p = model.panels[i];
-        if (!trends[i].update(p, ms, i == 1 && !model.extraPool) || !minute) continue;
+        if (!trends[i].update(p, ms, i == 1 && !model.extraPool,i) || !minute) continue;
         time_t observed = utc - (ms - p.sampledMs) / 1000;
         // Do not backfill stale data when the clock first becomes valid.
-        if (observed / 60 == minute && logbook.capture(minute, observed % 60, i, p)) {
+        if (observed / 60 == minute && logbook.capture(minute, observed % 60, i, p,i==1 && model.extraPool)) {
             datesChanged = true;
             cachedDay = -1;
         }

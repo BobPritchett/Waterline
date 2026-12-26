@@ -1,6 +1,17 @@
 // Compiled with history.cpp to exercise the real recovery and trend logic
 // without attaching to a partition, changing the clock or touching live data.
 bool historyTests() {
+    // Exercise a target hit and metadata encoding without allocating an
+    // entire training model on the startup stack.
+    {
+        std::unique_ptr<forecast::Profile> profile(new (std::nothrow) forecast::Profile{});
+        if (!profile) return false;
+        for (uint32_t t=0;t<=11;++t)
+            profile->observe({60*(t+1),90+float(t),45,100,t<10?1:0,1});
+        if (!profile->count || profile->tops!=1 || !profile->peaks[0].reached) return false;
+        profile->bind(2);
+        if (profile->count || profile->tops) return false;
+    }
     JournalClock clock;
     constexpr time_t start=1767225600;
     if(clock.accept(0,0) || clock.accept(start,1) || !clock.accept(start+3,3001) ||
@@ -11,6 +22,7 @@ bool historyTests() {
         Panel panel;
         Block image[2 * PerSector];
         Minute rows[8];
+        forecast::Metadata meta[8];
     };
     std::unique_ptr<Fixture> fixture(new (std::nothrow) Fixture{});
     if (!fixture) return false;
@@ -77,6 +89,7 @@ bool historyTests() {
     auto recover = [&](Log& log) {
         log = Log{};
         log.rows = fixture->rows;
+        log.meta = fixture->meta;
         log.capacity = 8;
         return log.recover(image, slots);
     };
@@ -101,6 +114,7 @@ bool historyTests() {
         log.at(0).utc != 60 || log.at(3).utc != 63) return false;
     commit(2, 66);
     if (!recover(log) || log.count != 6 || log.lowerBound(64) != 4) return false;
+    if (log.metadata(0).demand(0)!=-1 || isfinite(log.metadata(0).target(0))) return false;
     if (log.capture(0, 0, 0, p) || log.capture(63, 0, 0, p) ||
         log.capture(67, 0, 0, p)) return false;
     p.air = 20;
@@ -108,7 +122,9 @@ bool historyTests() {
     if (!log.capture(68, 5, 0, p) || log.capture(68, 30, 0, p)) return false;
     b.active = true;
     b.temp = 40;
+    b.target = 40;
     if (!log.capture(68, 9, 1, p)) return false;
+    if (log.metadata(6).demand(3)!=1 || log.metadata(6).target(3)!=104) return false;
     HistoryPoint point{};
     log.at(6).show(1, point);
     if (!isnan(point.water) || point.air != 68) return false;

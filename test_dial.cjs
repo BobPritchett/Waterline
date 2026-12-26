@@ -1,9 +1,10 @@
 // Run the browser adapter with synthetic input and a controllable idle clock.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const nodes=new Map(), dates=[];
+const nodes=new Map(), dates=[],storage=new Map(),labels=[],pixels=[];
 const noop=()=>{};
 const context=new Proxy({
- fillText(text,x,y){if(y===60)dates.push([text,x])},
+ fillText(text,x,y){if(y===60)dates.push([text,x]);labels.push([text,x,y])},
+ fillRect(x,y,w,h){if(w===148||w===4&&h===4)pixels.push([x,y,w,h])},
  measureText:()=>({width:80}),
  createConicGradient:()=>({addColorStop:noop})
 },{get:(o,k)=>o[k]??noop});
@@ -25,7 +26,8 @@ const env=vm.createContext({
   static now(){return wall}
   setHours(...args){midnights++;return super.setHours(...args)}
  },
- document:{querySelector:node},performance:{now:()=>now},requestAnimationFrame:f=>frame=f
+ document:{querySelector:node},performance:{now:()=>now},requestAnimationFrame:f=>frame=f,
+ localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}
 });
 vm.runInContext(fs.readFileSync(__dirname+'/dial.js','utf8')+'\ndial.sync([]);',env);
 const knob=node('#knob .device'),glass=node('#knob canvas');
@@ -40,23 +42,45 @@ function tap(x,y,delay=0){
  const e={pointerId:1,button:0,clientX:x,clientY:y};
  knob.onpointerdown(e);now+=delay;knob.onpointerup(e);
 }
-wait(40000);assert.equal(node('#knob .push').textContent,'Wake display');
-press();check(/^Master Spa, Off$/);assert.equal(glass.style.filter,'brightness(100%)');
-wait(40000);tap(120,187);check(/^Master Spa, Off$/);
-wait(40000);turn(1);check(/^Master Spa, Off$/);
-wait(120000);press();check(/^Master Spa, Off$/);
-tap(120,100);tap(120,146,750);check(/^Master Spa, Off$/);
+wait(40000);assert.equal(node('#knob .push').textContent,'Press display');
+assert.equal(glass.style.filter,'brightness(50%)');
+press();check(/^Master Spa, .*Jets start/);assert.equal(glass.style.filter,'brightness(100%)');
+press();wait(40000);tap(120,187);check(/^colors,/);tap(120,192);
+wait(40000);turn(1);check(/^Pool Spa, Off$/);turn(-1);
+wait(120000);assert.equal(glass.style.filter,'brightness(50%)');press();check(/^Master Spa, .*Jets start/);press();
+tap(120,100);check(/^Master Spa, .*104° at ~12:22 pm/);
+assert(labels.some(([s,x,y])=>s==='Press to stop'&&y===194));
+assert(labels.some(([s,x,y])=>s==='spa'&&y===209));
+tap(120,146,750);check(/^Master Spa, Off$/);
 tap(120,187);turn(-10);check(/colors, Off/);
-tap(120,110);check(/colors, Off/);
+tap(120,110);check(/^Master Spa, Off/);tap(120,187);
 turn(20);check(/colors, Restore/);tap(120,192);
 turn(1);check(/^Pool Spa, Off/);
 tap(120,172);check(/colors,/);tap(120,192);
 turn(-1);check(/^Master Spa, Off/);
 turn(-1);check(/Help, press/);
-tap(120,108);check(/Help, press/);
-press();turn(-2);check(/^Help, Back/);tap(120,68);check(/^Master Spa/);
-turn(-1);press();turn(60);check(/Back$/);tap(120,172);check(/^Master Spa/);
+labels.length=0;
+tap(120,108);check(/^Help, Back Watch video Using the dial/);
+const helpLineY=line=>labels.findLast(([s])=>s===line)[2];
+assert.equal(helpLineY('Watch video')-helpLineY('Back'),34);
+assert.equal(helpLineY('Press to start or stop.')-helpLineY('Turn to pick a screen.'),22);
+turn(3);
+assert.equal(helpLineY('Press to start or stop.')-helpLineY('Turn to pick a screen.'),22);
+turn(-2);tap(120,68);check(/^Watch video/);tap(120,207);
+pixels.length=0;tap(120,96);check(/^Watch video, .*cwrHpvNtZOs/);
+assert.deepEqual(pixels[0],[46,44,148,148]);
+assert(pixels.length>300&&pixels.slice(1).every(([x,y,w,h])=>w===4&&h===4&&x>=62&&x<=174&&y>=60&&y<=172));
+tap(120,207);check(/^Help, Back/);tap(120,96);press();check(/^Help, Back/);
+turn(-2);check(/^Help, Back/);tap(120,68);check(/^Master Spa/);
+turn(-1);press();tap(120,96);wait(15000);check(/^Master Spa, Off$/);
+turn(-1);press();turn(100);check(/Back$/);tap(120,172);check(/^Master Spa/);
 turn(-2);press();turn(12);check(/settings, Back/);
+turn(-1);check(/settings, About/);tap(120,118);
+check(/^About, Waterline, Browser simulator, Designed by Bob Pritchett, BobPritchett.com/);
+turn(1);check(/MIT.*Bob Pritchett.*github/);turn(10);check(/NOTICES.md/);
+turn(-10);check(/^About, Waterline, Browser/);tap(120,192);check(/settings, About/);
+press();press();check(/settings, About/);press();wait(15000);check(/^Master Spa, Off$/);
+turn(-2);press();
 turn(-12);check(/settings, Daily log/);press();
 // Entering the log groups once per local day. At 300x speed, refreshes
 // append new minutes without reformatting the existing three days.
@@ -81,8 +105,8 @@ wait(15000);check(/^Pool Spa/);
 wait(10000);tap(81,163);wait(6000);check(/^Pool Spa, .*air on/);
 wait(9000);check(/^Master Spa/);
 press();wait(15000);check(/^Pool Spa/);
-press();turn(1);press();wait(30000);assert.equal(glass.style.filter,'brightness(38%)');
-press();check(/^Pool, .*89°/);
+press();turn(1);press();wait(30000);assert.equal(glass.style.filter,'brightness(70%)');
+check(/^Pool, .*89°/);
 turn(2);press();wait(15000);check(/^Pool, .*89°/);
 // The light selection survives a spa stop. The base only follows applied
 // programs on a running spa, independently of heating and color preview.
@@ -188,7 +212,7 @@ click('reset');check(/^Master Spa, Off/);
 const discoverImpl=env.DialSession.prototype.discover;
 env.DialSession.prototype.discover=()=>{throw new Error('Unexpected discovery during rename')};
 const equipment=()=>{turn(-2);press();turn(1);press();check(/^Equipment, .*Rename/)};
-press();tap(81,163);equipment();tap(120,158);check(/^Rename, Master Spa/);
+press();tap(81,163);equipment();tap(65,158);check(/^Rename, Master Spa/);
 assert.equal(field('source-2').textContent,'Filtration / Therapy');
 turn(1);check(/^Rename, Primary Spa/);press();check(/^Primary Spa, .*air queued/);
 equipment();press();turn(-1);tap(120,187);check(/^Equipment, Primary Spa/);
@@ -198,4 +222,44 @@ check(/^Primary Spa, .*air queued/);turn(1);check(/^Patio, Off/);turn(-1);
 equipment();press();turn(-1);wait(300000);check(/^Primary Spa, .*air queued/);
 network();check(/^Network, Home/);
 env.DialSession.prototype.discover=discoverImpl;
+// Equipment defaults never retarget a running session. Taps on buttons,
+// temperature, editing arrows and Back never fall through to power.
+click('reset');press();equipment();
+tap(41,65);check(/^Equipment, Pool, Rename, Heat to 89°/);
+tap(199,65);check(/^Equipment, Master Spa, Rename, Heat to 104°/);
+tap(163,158);check(/^Heat to 104°/);
+turn(-80);check(/^Heat to 40°/);turn(70);check(/^Heat to 104°/);
+turn(-3);tap(120,192);check(/Equipment, Master Spa, Rename, Heat to 104°/);
+tap(163,158);turn(-2);tap(120,109);check(/Equipment, Master Spa, Rename, Heat to 102°/);
+tap(120,192);check(/104° at ~.*Jets start at 100°/);
+tap(120,88);check(/^Set target 104°/);tap(44,109);check(/^Set target 103°/);
+tap(120,155);check(/103° at ~.*Jets start at 99°/);
+tap(120,193);check(/^Master Spa, Off$/);
+tap(120,100);check(/102° at ~.*Jets start at 98°/);press();
+turn(-1);press();turn(6);check(/Starts at 102°/);press();check(/^Master Spa, Off$/);
+discover('spa');click('confirm-site');press();check(/104° at ~.*Jets start at 100°/);press();
+discover('home');click('confirm-site');press();check(/102° at ~.*Jets start at 98°/);press();
+assert.deepEqual(JSON.parse(storage.get('waterline.demo.defaults.1.home')),[89,104,102]);
+equipment();tap(163,158);turn(-5);wait(15000);check(/^Master Spa, Off$/);
+press();check(/102° at ~/);press();
+wall=new Date(2026,4,1,22,41).getTime();
+click('reset');click('cold');press();check(/104° at ~11:15 pm.*Jets start at 100°/);
+click('linkTest');check(/Last reading.*Cancel jets/);
+press();check(/Last reading/);
+click('advance');check(/Updating/);
+click('advance');check(/Reconnecting/);
+click('advance');check(/Connection lost.*Cancel jets/);
+click('linkTest');check(/Jets start at 100°/);
+click('linkTest');tap(120,187);check(/Last reading, 0s ago$/);
+click('linkTest');check(/Jets off/);
+click('skip');check(/101°, Near target \(104°\), Jets off/);
+click('reset');press();click('linkTest');
+for(let n=0;n<5;n++)click('advance');
+click('linkTest');check(/Jets off/);
+wall=new Date(2026,4,1,23,57).getTime();
+click('reset');tap(120,100);check(/104° at ~12:19 am/);
+turn(-2);press();turn(5);press();check(/^About/);
+now+=15000;tap(120,192);check(/^Master Spa, .*Jets start at 100°/);
+turn(2);tap(120,101);check(/^Pool, .*89° at ~/);
+assert(labels.some(([s,x,y])=>s==='pool heat'&&y===209));
 console.log('Discovery, confirmation, naming, dial input, menus, phone setup, Wi-Fi fallback, Help, log alignment, lighting and idle checks passed.');

@@ -146,6 +146,27 @@ struct Device {
     char id[6], sub[32];
 };
 
+// The cache only skips the ALL query. Telemetry, fingerprinted names and
+// links are still read on every connection. Never share a list between IPs.
+struct Inventory {
+    Device* devices=nullptr;
+    size_t count=0;
+    uint32_t address=0, obtained=0;
+    ~Inventory(){heap_caps_free(devices);}
+    bool valid(uint32_t ip,uint32_t now) const {
+        return count && address==ip && now-obtained<300000;
+    }
+    void save(const Device* list,size_t n,uint32_t ip,uint32_t now){
+        if(!devices)devices=static_cast<Device*>(heap_caps_malloc(sizeof(Device)*MaxDevices,Psram::caps));
+        if(!devices)return;
+        std::copy_n(list,n,devices);
+        count=n;
+        address=ip;
+        obtained=now;
+    }
+};
+Inventory inventories[2];
+
 bool same(const char* a, const char* b) { return strcmp(a, b) == 0; }
 
 // Only accept strings, dropping the panel's unsupported-key placeholders.
@@ -481,14 +502,21 @@ struct Session {
         return true;
     }
 
-    Result read(Panel& out) {
-        const Device all{All, "ALL", ""};
-        Result status = query(&all, 1);
-        if (status != Result::Ok) return status;
-        if (!inventory() || mbedtls_sha256_starts(&snapshot.hash.ctx, 0)) return Result::Invalid;
+    Result read(Panel& out, Inventory* cache, uint32_t ip) {
+        bool reuse=cache && cache->valid(ip,start);
+        if(reuse){
+            count=cache->count;
+            std::copy_n(cache->devices,count,devices);
+        }else{
+            const Device all{All, "ALL", ""};
+            auto status = query(&all, 1);
+            if (status != Result::Ok) return status;
+            if (!inventory()) return Result::Invalid;
+        }
+        if (mbedtls_sha256_starts(&snapshot.hash.ctx, 0)) return Result::Invalid;
         for (size_t i = 0; i < count; i += BatchSize) {
             size_t n = std::min(BatchSize, count - i);
-            status = query(devices + i, n);
+            auto status = query(devices + i, n);
             if (status != Result::Ok) return status;
             if (!consume(devices + i, n)) return Result::Invalid;
         }
@@ -497,16 +525,18 @@ struct Session {
             return Result::Invalid;
         snapshot.finishAccessories();
         out = snapshot.panel;
+        if(cache && !reuse)cache->save(devices,count,ip,start);
         return Result::Ok;
     }
 };
 
-Result sample(Transport& transport, Panel& out) {
+Result sample(Transport& transport, Panel& out, Inventory* cache=nullptr, uint32_t ip=0) {
     Psram ram;
     void* storage = ram.allocate(sizeof(Session));
     if (!storage) return Result::Memory;
     auto session = new(storage) Session(transport);
-    auto result = session->read(out);
+    auto result = session->read(out,cache,ip);
+    if(cache && result!=Result::Ok)cache->count=0;
     session->~Session();
     ram.deallocate(storage);
     return result;
@@ -518,8 +548,13 @@ Dispatch sendStep(IPAddress ip,const Panel& expected,Intent intent,uint32_t bega
                   bool automatic,waterline::Change& change,bool (*allowed)()){
     Connection socket;
     Panel p;
-    if(socket.open(ip)!=PanelResult::Ok || sample(socket,p)!=PanelResult::Ok)
-        return Dispatch::Blocked;
+    auto result=socket.open(ip);
+    if(result==Result::Ok)result=sample(socket,p);
+    // Distinguish an interrupted preflight *before* any possible command
+    // from a blocked state check or an ambiguous acknowledgement.
+    if(result==Result::Tcp || result==Result::Timeout || result==Result::Disconnected)
+        return Dispatch::Unavailable;
+    if(result!=Result::Ok)return Dispatch::Blocked;
     return checkedStep(socket,expected,p,intent,began,automatic,change,allowed);
 }
 
@@ -527,6 +562,19 @@ PanelResult readPanel(IPAddress ip, Panel& out) {
     Connection socket;
     auto status = socket.open(ip);
     return status == PanelResult::Ok ? sample(socket, out) : status;
+}
+
+PanelResult monitorPanel(IPAddress ip, Panel& out, int role){
+    if(role<0 || role>1)return readPanel(ip,out);
+    Connection socket;
+    auto result=socket.open(ip);
+    if(result==Result::Ok)return sample(socket,out,&inventories[role],uint32_t(ip));
+    inventories[role].count=0;
+    return result;
+}
+
+void invalidateInventories(int role){
+    for(int i=0;i<2;++i)if(role<0 || i==role)inventories[i].count=0;
 }
 
 #include "../test/panel_fixture.h"

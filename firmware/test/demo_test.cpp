@@ -84,13 +84,13 @@ int main() {
   d.air(2);
   assert(master.blower());
   d.jets(2);
-  assert(!master.jets && !master.jetsOff && !master.blower() && !master.air);
+  assert(!master.jets && master.jetsOff && !master.blower() && !master.air);
   d.air(2);
-  assert(master.air && !master.blower()); // Still warming, can explicitly requeue.
+  assert(!master.air && !master.blower());
   d.adjust(2, 100);
   assert(!master.jets);
   d.adjust(2, 99);
-  assert(master.jets && master.blower());
+  assert(!master.jets && !master.blower());
   d.adjust(2, 10);
   assert(master.target == 40 && master.temp > 40 * Demo::scale);
   d.toggle(2);

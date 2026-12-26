@@ -1,13 +1,59 @@
 // Rendering and input adapter. Live mode is a one-way view of the monitor.
+// https://youtu.be/cwrHpvNtZOs • node-qrcode 1.5.4, level M. Include a four-module quiet zone.
+const trainingQr=[
+ '11111110010111001001001111111',
+ '10000010101000111011001000001',
+ '10111010000011101010101011101',
+ '10111010011011110111101011101',
+ '10111010110010100111001011101',
+ '10000010010011000011001000001',
+ '11111110101010101010101111111',
+ '00000000000111101101000000000',
+ '10101010001010110101100010010',
+ '11011000011000110111101001001',
+ '10000111101001000000111010111',
+ '11010001001000010100000000010',
+ '10111110101100001000001101011',
+ '01111000111001011010111001001',
+ '11111111101010111110010111011',
+ '00111000101011101100111001010',
+ '00001111011010110000011101011',
+ '01011101111110110000111001101',
+ '10110110111101000100001100011',
+ '01011000011000010110011011010',
+ '10101111001110001100111110000',
+ '00000000101111011111100010111',
+ '11111110010000111111101011011',
+ '10000010010011101110100011010',
+ '10111010110110110010111110010',
+ '10111010000010110000100110100',
+ '10111010101100100101000111001',
+ '10000010011011010001100000010',
+ '11111110111001101000111001011',
+];
 const dial=(()=>{
  const q=s=>document.querySelector('#knob '+s);
  const canvas=q('canvas'), ctx=canvas.getContext('2d');
  ctx.scale(canvas.width/240,canvas.height/240);
- let sim=new DialSession(), selected=2, live=false, edit=null, panels=[], speed=1, last=Date.now(), moving=null, tick=0;
+ const defaultsKey=id=>'waterline.demo.defaults.1.'+id;
+ function newSite(id='home'){
+  const site=new DialSession(Date.now(),[],id);
+  try{
+   const values=JSON.parse(localStorage.getItem(defaultsKey(id)));
+   if(Array.isArray(values)&&values.length===site.bodies.length)values.forEach((v,i)=>site.setDefault(i,v));
+  }catch{} // Browser storage may be unavailable on file URLs.
+  return site;
+ }
+ let sim=newSite(), selected=2, live=false, edit=null, panels=[], speed=1, last=Date.now(), moving=null, tick=0;
  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
  const fmt=v=>v==null?'—':Math.floor(v+1e-7)+'°';
  function read(i){
-  if(!live)return {...sim.bodies[i],phase:sim.phase(i),eta:null};
+  if(!live){
+   const link=sim.connection(i);
+   if(link)return {...sim.loss(i).readings[i],link};
+   const phase=sim.phase(i);
+   return {...sim.bodies[i],phase,forecast:phase==='warming'?sim.forecast(i):null};
+  }
   const p=panels.find(a=>a.therapy===(i===2));
   const modes=p?byKind(p,'BODY'):[];
   const o=i===2?modes.find(b=>b.STATUS==='ON')||modes.find(b=>b.sub==='SPA'):modes.find(b=>b.sub===(i?'SPA':'POOL'));
@@ -23,12 +69,18 @@ const dial=(()=>{
   return {name:['Pool','Pool Spa','Master Spa'][i],temp,target,phase,eta:valid?p.forecast?.[o.id]?.eta:null,unit:p?unit(p):'F',mode:i===2&&valid?title(o):'',active:valid};
  }
  const status=b=>({ready:'Holding '+fmt(b.target),warming:live?'Heat requested':'Heating',off:live&&!b.active?'Inactive':'Off',paused:'Spa priority',offline:'Offline',unknown:'No reading'})[b.phase];
- const timeText=m=>{const n=Math.max(1,Math.ceil(m-1e-6));return(n>=60?Math.floor(n/60)+'h':'')+(n%60?n%60+'m':'')};
+ function timeText(mins){
+  const end=live?new Date(Date.now()+mins*60000):
+   new Date((sim.startMinute+Math.ceil(sim.now+mins-1e-6))*60000);
+  const h=end.getHours();
+  return (h%12||12)+':'+String(end.getMinutes()).padStart(2,'0')+(h<12?' am':' pm');
+ }
  function message(b){
   if(edit!==null)return 'Rotate to set';
   if(b.phase!=='warming')return status(b);
-  const mins=live?(b.eta-Date.now()/1000)/60:(b.target-b.temp)/b.rate;
-  return mins>0?fmt(b.target)+' in '+timeText(mins):'Heating to '+fmt(b.target);
+  const mins=live?(b.eta-Date.now()/1000)/60:b.forecast.minutes;
+  if(!live&&b.temp>=b.forecast.goal)return 'Near target ('+fmt(b.target)+')';
+  return mins>0?fmt(b.target)+' at ~'+timeText(mins):'Heating to '+fmt(b.target);
  }
  let book=null,raw=[],historyError=false;
  const dayLabel=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'});
@@ -132,16 +184,23 @@ const dial=(()=>{
   Royal:['#3393fc','#13cb84','#cb45ef']
  };
  const colors=['Off',...Object.keys(palette),'Restore'];
- const settingsItems=['Daily log','Equipment','Network','Brightness','Demo speed','Back'];
+ const settingsItems=['Daily log','Equipment','Network','Brightness','Demo speed','About','Back'];
+ const aboutLines=['Waterline','Browser simulator','Designed by Bob Pritchett','BobPritchett.com'];
+ const credits=['Waterline · MIT','© 2026 Bob Pritchett','Third-party notices','github.com/','BobPritchett/','Waterline','See THIRD_PARTY_','NOTICES.md'];
+ const heatOptions=Array.from({length:65},(_,j)=>40+j);
+ function settings(row){
+  const items=live?['Daily log','About','Back']:settingsItems;
+  openPage('settings',items,Math.max(0,items.indexOf(row)));
+ }
 
- let utility=null,brightness=100,idleSince=performance.now(),asleep=false,dim=false;
+ let utility=null,brightness=100,idleSince=performance.now(),dim=false;
  const inPage=()=>!!(menu||book||edit!==null);
  const view=()=>utility??selected;
  const wrap=(n,len)=>(n%len+len)%len;
  function home(){book=menu=edit=null;utility=null}
  function openPage(page,items=[],pos=0){menu={page,items,pos};edit=book=null;utility=null}
  function lightMenu(){
-  if(live||utility||inPage())return;
+  if(live||utility||inPage()||sim.loss(selected))return;
   openPage('colors',colors,Math.max(0,colors.indexOf(sim.bodies[selected].light)));
  }
  function previewColor(){
@@ -177,18 +236,20 @@ const dial=(()=>{
    el.querySelector('svg').replaceWith(icons[live?i:b.therapy?2:b.spa?1:0].cloneNode(true));
   });
   q('.site-picker').hidden=live;
-  helpLines=['Back','#Using the dial','Turn to pick a screen.','Use Press display','to start or stop.','#Temperature','Tap the temperature,',
+  helpLines=['Back','Watch video','#Using the dial','Turn to pick a screen.','Press to start or stop.','#Temperature','Tap the temperature,',
    'turn to set the target,','then press to save.'];
   let spas=0;
   for(const i of ids){
    if(live)continue;
    const b=read(i);
    helpLines.push('#'+b.name);
+   helpLines.push('Starts at '+fmt(sim.defaults[i])+'.');
    if(b.spa)spas++;
    if(b.therapy)helpLines.push('Filtration heats first.','Jets start 4° below','the target. Tap Jets',
-    'to start them early.','Tap a spray to stop','the jets. Air waits','until jets are on.');
+    'to start them early.','Tap a spray to stop','and cancel auto jets.','Air waits for jets.',
+    'If disconnected, auto','jets wait up to 5 min.','Tap Cancel jets to','stop the wait.');
    else if(b.spa)helpLines.push('Shared pool heating','pauses until you stop.');
-   else helpLines.push('Press to heat to 89°.','Stopping heat leaves','filtration on schedule.');
+   else helpLines.push('Stopping heat leaves','filtration on schedule.');
   }
   helpLines.push('#Lights','Filled means on.','Tap Lights and turn','to preview. Press to','apply or tap Back','to cancel.');
   if(spas)helpLines.push('The base matches','the lights while','the spa runs.');
@@ -196,18 +257,32 @@ const dial=(()=>{
   if(!live)helpLines.push('#Equipment names','In Settings, choose','Equipment, then tap','Rename. Turn to pick.','Press to save or use','Custom on the phone.',
    '#Change Wi-Fi','Open Network in','Settings. Turn to','Change Wi-Fi, then','press. Continue to','the simulated phone.',
    'Scan or join manually.','Check every controller','before confirming.');
+  if(!live)helpLines.push('#Start temperature','Settings → Equipment','Tap Heat to and turn.','Press to save for the','next start.','#Heat estimates','Times are local. In','cold weather the','estimate uses the','likely peak. The set','temperature stays.','Near target means','close to that peak.');
   if(spas)helpLines.push('#Idle display','The active spa returns','after 15 seconds.');
   if(spas>1)helpLines.push('Two active spas','alternate every 15s.');
   helpLines.push('Back');
   helpEnd=helpLines.length-helpRows;
  }
- const helpY=r=>68+r*26;
+ // Match HelpText in the 240px knob renderer. Leave the same clearance
+ // between the outlined buttons as on the Equipment screen.
+ const helpTop=[63,97,127,150,172];
+ function helpY(r,offset){
+  if(!offset)return helpTop[r];
+  let y=offset===1?68:72;
+  for(let k=offset+1;k<=offset+r;k++){
+   if(k===helpLines.length-1)return 172;
+   const heading=helpLines[k].startsWith('#')||helpLines[k-1].startsWith('#');
+   y+=k===2?29:heading?26:22;
+  }
+  return y;
+ }
  function drawHelp(g,print,offset){
-  print('HELP',39,14,'#9cd7e8',700);
+  print('HELP',34,14,'#9cd7e8',700);
   helpLines.slice(offset,offset+helpRows).forEach((line,r)=>{
-   if(line==='Back')return button(g,120,helpY(r),74,'Back');
+   const y=helpY(r,offset);
+   if(line==='Back'||line==='Watch video')return button(g,120,y,line==='Back'?74:120,line,line!=='Back');
    const heading=line.startsWith('#');
-   print(heading?line.slice(1):line,helpY(r),heading?15:14,heading?'#83e5da':'#e4eff8',heading?700:500,158);
+   print(heading?line.slice(1):line,y,heading?15:14,heading?'#83e5da':'#e4eff8',heading?700:500,158);
   });
   g.fillStyle='#284759';g.fillRect(208,85,2,70);
   g.fillStyle='#83d9de';g.fillRect(208,85+58*offset/helpEnd,2,12);
@@ -246,11 +321,11 @@ const dial=(()=>{
   '10000010011110010010110110001',
   '11111110100111000111100111011'
  ];
- function drawCode(g,x,y,unit){
-  const side=(qrRows.length+8)*unit;
+ function drawCode(g,x,y,unit,rows=qrRows){
+  const side=(rows.length+8)*unit;
   g.fillStyle='#fff';g.fillRect(x,y,side,side);
   g.fillStyle='#061322';
-  qrRows.forEach((line,row)=>{
+  rows.forEach((line,row)=>{
    for(let col=0;col<line.length;col++)if(line[col]==='1')
     g.fillRect(x+(4+col)*unit,y+(4+row)*unit,unit,unit);
   });
@@ -284,7 +359,7 @@ const dial=(()=>{
  }
  bind('.discover',()=>{
   if(live||!Object.hasOwn(DialSession.layouts,installations.value))return;
-  const site=sites.get(installations.value)??new DialSession(Date.now(),[],installations.value);
+  const site=sites.get(installations.value)??newSite(installations.value);
   beginDiscovery(site,site.savedNetwork,false);
  });
  function exitSetup(){
@@ -378,6 +453,7 @@ const dial=(()=>{
   if(error){q('.name-error').textContent=error;return}
   if(sim!==site){
    sim=site;
+   q('.import-result').textContent='';
    sites.set(sim.installation,sim);
    selected=sim.order[0];
    last=Date.now();
@@ -488,7 +564,7 @@ const dial=(()=>{
   }
   if(stage==='checks')updateChecks();
  }
- const onlineLabel=()=>sim.controllers.length===1?'Controller online':'Both controllers online';
+ const onlineLabel=()=>sim.controllers.some(c=>c.loss)?'Checking connection':sim.controllers.length===1?'Controller online':'Both controllers online';
  function networkInfo(){
   if(!menu)return null;
   const {page,trial}=menu;
@@ -576,6 +652,26 @@ const dial=(()=>{
   const network=networkInfo();
   if(network)return drawNetwork(g,print,network);
   if(page==='help')return drawHelp(g,print,pos);
+  if(page==='video'){
+   print('Scan for video',32,13,'#a9dbe6',600,114);
+   drawCode(g,46,44,4,trainingQr);
+   return button(g,120,207,74,'Back');
+  }
+  if(page==='About'){
+   if(!pos){
+    print(aboutLines[0],47,20,'#f4fbff',700,135);
+    print(aboutLines[1],73,14,'#a9dbe6');
+    print(aboutLines[2],105,14,'#f4fbff',600,185);
+    print(aboutLines[3],128,15,'#8de5d9');
+    print('Turn for notices',157,12,'#afcbe2');
+   }else{
+    print('NOTICES',41,14,'#9cd7e8',700);
+    credits.slice(pos-1,pos+4).forEach((line,k)=>print(line,65+k*23,14,'#e4eff8',500,163));
+    g.fillStyle='#284759';g.fillRect(208,85,2,70);
+    g.fillStyle='#83d9de';g.fillRect(208,85+58*(pos-1)/(credits.length-5),2,12);
+   }
+   return backButton(g);
+  }
   const name=read(selected).name.toUpperCase();
   if(page==='settings'){
    print('SETTINGS',43,14,'#a9dbe6',700);
@@ -605,6 +701,12 @@ const dial=(()=>{
    print(colors[pos],109,24,'#f4fbff',650,137);
    if(colors[pos]==='Restore')print('Original · '+previewColor(),136,12,'#a8d9e8');
    print('Press to apply',160,14,'#b6eefa');
+  }else if(page==='Heat to'){
+   print(name,43,14,'#c8deef',700,123);
+   print('Next start',63,14,'#92d0de');
+   print(fmt(items[pos]),109,39);
+   arrows(g,109,74,23,pos>0,pos<items.length-1);
+   print('Press to save',155,14,'#ade1ef');
   }else if(page==='Brightness'||page==='Demo speed'){
    print(page.toUpperCase(),51,14,'#b2deea',650);
    print(items[pos]+(page==='Brightness'?'%':'×'),107,39);
@@ -615,8 +717,10 @@ const dial=(()=>{
     [b.name,sim.masterMode,'Filter heat '+(m.filtrationHeat?'on':'off'),'Therapy heat '+(m.therapyHeat?'on':'off')]:
     [b.name,status(b),'Heat '+(b.on?'enabled':'off'),'Light · '+b.light];
    print(page.toUpperCase(),39,13,'#a7d2e7');
-   lines.forEach((line,k)=>print(line,65+21*k,k?14:17,k?'#b2cedf':'#fff',600,k?172:146));
-   button(g,120,158,94,'Rename');
+   lines.forEach((line,k)=>print(line,65+21*k,k?14:17,k?'#b2cedf':'#fff',600,k?172:132));
+   if(sim.order.length>1)arrows(g,65,79,23,true,true);
+   button(g,65,158,84,'Rename');
+   button(g,163,158,106,'Heat to '+fmt(sim.defaults[selected]));
   }
   backButton(g);
  }
@@ -627,6 +731,15 @@ const dial=(()=>{
    const {page,items,pos}=menu,choice=items[pos];
    if(!live&&networkInfo())return networkPress();
    if(page==='help')return home();
+   if(page==='video')return openPage('help');
+   if(page==='About')return settings('About');
+   if(page==='Heat to'){
+    if(sim.setDefault(selected,choice)){
+     try{localStorage.setItem(defaultsKey(sim.installation),JSON.stringify(sim.defaults))}catch{}
+     refreshLayout();
+    }
+    return openPage('Equipment');
+   }
    if(page==='Equipment')return startRename();
    if(page==='Rename')return saveEquipment();
    if(page==='settings'){
@@ -643,8 +756,8 @@ const dial=(()=>{
    home();return;
   }
   if(utility===4)return openPage('help');
-  if(utility===3)return openPage('settings',live?['Daily log','Back']:settingsItems);
-  if(live)return;
+  if(utility===3)return settings();
+  if(live||sim.loss(selected))return;
   if(sim.paused(selected))selected=sim.attachedSpa(selected);
   else sim.toggle(selected);
  }
@@ -700,23 +813,23 @@ const dial=(()=>{
  function backButton(g){button(g,120,192,74,'Back')}
  function draw(now){
   const i=selected,b=read(i),g=ctx;
-  const statusScreen=!utility&&!inPage(),warming=statusScreen&&b.phase==='warming';
+  const statusScreen=!utility&&!inPage(),warming=statusScreen&&!b.link&&b.phase==='warming';
   const angle=warming&&!reduced.matches?now/1200:0;
   const preview=menu?.page==='colors'?palette[previewColor()]:null;
   const stops=preview?[...preview,preview[0]]:warming?['#ff4f50','#ff5248','#318bff','#35baff','#ff4f50']:
-   statusScreen&&b.phase==='ready'?['#ff5845','#ff8470','#fa393f','#ff5845']:null;
+   statusScreen&&!b.link&&b.phase==='ready'?['#ff5845','#ff8470','#fa393f','#ff5845']:null;
   // The glass previews a selection. The base follows only the applied spa light.
   const light=palette[b.light];
-  const glow=!!(light&&b.spa&&b.on&&!live&&!asleep&&(statusScreen||menu?.page==='colors'));
+  const glow=!!(light&&b.spa&&b.on&&!live&&!b.link&&(statusScreen||menu?.page==='colors'));
   const show=glow&&light.length>1&&!reduced.matches;
   knob.classList.toggle('lit',glow);
   knob.classList.toggle('show',show);
   if(glow)knob.style.setProperty('--ambient',light[show?Math.floor(now/3000)%light.length:0]);
   else knob.style.removeProperty('--ambient');
   const level=menu?.page==='Brightness'?menu.items[menu.pos]:brightness;
-  canvas.style.filter='brightness('+(dim ? .38 : 1)*level+'%)';
-  g.fillStyle=asleep?'#020507':'#061322';g.fillRect(0,0,240,240);
-  if(asleep)return;
+  const poolHeating=live?read(0).active:sim.bodies.some(o=>!o.spa&&o.on);
+  canvas.style.filter='brightness('+Math.round((dim?(poolHeating ? .7 : .5):1)*level)+'%)';
+  g.fillStyle='#061322';g.fillRect(0,0,240,240);
   const arc=(r,w,color,start=0,end=2*Math.PI)=>{
    g.beginPath();g.arc(120,120,r,start,end);g.lineWidth=w;g.strokeStyle=color;g.stroke();
   };
@@ -771,6 +884,16 @@ const dial=(()=>{
    temperature(b.temp,101);print(message(b),147,16,'#bce4fa');
    print(b.mode||'Read only',181,13,'#a5c8db',550,138);return;
   }
+  if(b.link){
+   const {seconds,label}=b.link;
+   print(name,43,15,'#d6e6f4',700,128);
+   if(!b.on||b.phase==='paused')print(status(b),90,24);
+   else temperature(seconds<=900?b.temp:null,90);
+   print(label||'Last reading',132,16,seconds>=180?'#ffc878':'#a8deff');
+   print(age(seconds)+' ago',155,13,'#bbcee2');
+   if(canCancel())button(g,120,187,114,'Cancel jets');
+   return;
+  }
   if(b.phase==='off'){
    print(name,47,16,'#e0eff8',700,138);
    g.strokeStyle='#88dfed';g.lineWidth=4.2;g.lineCap='round';
@@ -787,26 +910,63 @@ const dial=(()=>{
    print('Press to view spa',151,14);
    button(g,120,187,82,'Lights',!!light);return;
   }
-  print(name,40,15,'#d6e6f4',700,120);
+  print(name,44,15,'#d6e6f4',700,120);
   if(b.therapy&&!b.jets)drawJetHint(g,b);
   if(b.jets)jets(g,reduced.matches?315:now,b);
-  temperature(b.temp,88);
-  print(message(b),128,16,b.phase==='ready'?'#ffafa0':'#a8deff',600,172);
-  if(b.spa)button(g,81,163,67,'Air',b.blower,b.airRequested&&!b.jets);
-  button(g,b.spa?158:120,163,b.spa?72:82,'Lights',!!light);
-  print(b.spa?'Press to stop spa':'Press to stop heat',195,13,'#c4dbe9',600,129);
+  temperature(b.temp,92);
+  print(message(b),133,16,b.phase==='ready'?'#ffafa0':'#a8deff',600,182);
+  if(b.spa)button(g,81,168,67,'Air',b.blower,b.airRequested&&!b.jets);
+  button(g,b.spa?158:120,168,b.spa?72:82,'Lights',!!light);
+  print('Press to stop',194,13,'#c4dbe9',500,128);
+  print(b.spa?'spa':'pool heat',209,13,'#c4dbe9',500,94);
+ }
+ function canCancel(){
+  const b=sim.bodies[selected];
+  return !live&&!!sim.loss(selected)&&b.therapy&&b.on&&!b.jets&&!b.jetsOff;
+ }
+ const age=seconds=>seconds<60?seconds+'s':Math.floor(seconds/60)+'m';
+ // Save only synthetic events. Names, Wi-Fi, imported telemetry and controls
+ // never enter browser storage. Some browsers disable storage for file URLs.
+ const journalKey=site=>'waterline.demo.events.1.'+site.installation;
+ const savedEvents=new WeakMap();
+ let lastEventShown;
+ function demoTools(b,page){
+  if(live)return;
+  if(!savedEvents.has(sim)){
+   try{
+    const prior=JSON.parse(localStorage.getItem(journalKey(sim))||'[]');
+    if(Array.isArray(prior)&&prior.every(e=>e&&Number.isFinite(e.time)&&typeof e.event==='string'))
+     sim.events=prior.concat(sim.events).slice(-256);
+   }catch{}
+  }
+  if(savedEvents.get(sim)!==sim.events.at(-1)){
+   savedEvents.set(sim,sim.events.at(-1));
+   try{localStorage.setItem(journalKey(sim),JSON.stringify(sim.events))}catch{}
+  }
+  if(lastEventShown!==sim.events.at(-1)){
+   lastEventShown=sim.events.at(-1);
+   q('.event-list').textContent=sim.events.slice(-3).reverse().map(e=>hhmm(e.time/60)+' · '+e.event+(e.mode?' · '+e.mode:'')).join('\n');
+  }
+  const spa=sim.bodies[sim.therapy];
+  q('.cold').hidden=!spa;
+  q('.cold').disabled=!spa||spa.on||!!sim.loss(sim.therapy);
+  q('.linkTest').disabled=page||!!utility;
+  q('.linkTest').textContent=b.link?'Reconnect':'Disconnect';
+  q('.sim-state').textContent=b.link?b.name+' · No reply for '+age(b.link.seconds)+'. '+(canCancel()?'Automatic jets wait up to 5 min.':'Controls paused.'):
+   (spa&&!spa.on&&!sim.cold?'Cold evening starts '+spa.name+' at 78° with 40° air. ':sim.air+'° air · ')+
+   'Disconnect simulates a missing reply from the selected controller.';
  }
  function update(){
   updatePhone();
   const i=selected,b=read(i),page=inPage(),queued=b.airRequested&&!b.jets;
   const network=networkInfo();
-  const active=!live&&!utility&&b.on&&b.phase!=='paused';
+  const active=!live&&!utility&&!b.link&&b.on&&b.phase!=='paused';
   const color=previewColor(),swatches=palette[color];
   q('.lightChoice').setAttribute('aria-pressed',String(!!palette[b.light]));
   q('.lightChoice').setAttribute('aria-label','Lights · '+(b.light||'Off'));
   q('.lightChoice i').style.background=!swatches?'#243f50':swatches.length===1?swatches[0]:'linear-gradient(120deg,'+swatches.join(',')+')';
   q('.lightChoice span').textContent=(menu?.page==='colors'?'Preview · ':'Lights · ')+color;
-  q('.lightChoice').hidden=live||utility||(page&&menu?.page!=='colors');
+  q('.lightChoice').hidden=live||utility||!!b.link||(page&&menu?.page!=='colors');
   q('.rename').hidden=live||menu?.page!=='Equipment';
   q('.browse').hidden=!page;
   q('.logMode').hidden=!book;
@@ -819,54 +979,66 @@ const dial=(()=>{
   q('.airButton').dataset.queued=String(!!queued);
   q('.airButton').textContent=queued?'Air queued':b.blower?'Air on':'Air off';
   q('.near').hidden=!live&&sim.therapy<0;
-  q('.near').disabled=page||utility||!b.therapy||!b.on||b.jets||b.jetsOff;
-  q('.skip').disabled=page||utility||b.phase!=='warming';
+  q('.near').disabled=page||utility||b.link||!b.therapy||!b.on||b.jets||b.jetsOff;
+  q('.skip').disabled=page||utility||b.link||b.phase!=='warming'||(!live&&b.temp>=sim.limit(i));
+  q('.skip').textContent=!live&&sim.limit(i)<b.target?'Skip to peak':'Skip to target';
   q('.clock').textContent=hhmm(sim.startMinute+sim.now);
   q('.pager').querySelectorAll('button').forEach(el=>{
    const k=+el.dataset.viewId;
-   el.setAttribute('aria-pressed',String((menu?.page==='help'?4:network||menu?.page==='settings'?3:view())===k));
+   el.setAttribute('aria-pressed',String((['help','video'].includes(menu?.page)?4:network||['settings','About'].includes(menu?.page)?3:view())===k));
    if(k>=3||el.hidden)return;
    const v=read(k);
-   el.querySelector('small').textContent=v.phase==='warming'||v.phase==='ready'?fmt(v.temp)+' · '+status(v):status(v);
+   el.querySelector('small').textContent=v.link?v.link.label||'Last reading':v.phase==='warming'||v.phase==='ready'?fmt(v.temp)+' · '+status(v):status(v);
    el.dataset.phase=v.phase;
   });
   q('.mode')?.querySelectorAll('button').forEach((el,k)=>el.setAttribute('aria-pressed',String(!!k===live)));
   q('.demo-tools').hidden=live;
+  demoTools(b,page);
   q('.isolation').textContent=live?'Live readings · Controls disabled':
    installations.value!==sim.installation?'Choose Discover to review this installation before switching.':'Simulated water and lights. No equipment commands.';
-  q('.push').textContent=asleep||dim?'Wake display':'Press display';
+  q('.push').textContent='Press display';
+  q('.push').disabled=!!b.link&&!page&&!utility;
   q('.routing').textContent=live?'The dashboard only displays readings. Switch to Demo to try the controls.':
    network?network.detail:
-   utility===4||menu?.page==='help'?'After 15 seconds without input, Help returns to the active spa, pool or last dial.':
+   utility===4||['help','video'].includes(menu?.page)?'After 15 seconds without input, Help returns to the active spa, pool or last dial.':
    utility?'Press to open settings for '+b.name+'. Inactive menus return to the dial after 15 seconds.':
    book?'Turn the ring to browse days or minutes. Tap the graph or list to switch views.':
    menu?.page==='colors'?'Preview a color on the display. Press to apply it, or choose Restore for '+b.originalLight+'.':
+   menu?.page==='Heat to'?'The next start uses this temperature. A running session keeps its current target.':
    menu?'These settings are local to the simulator. The dial returns after 15 seconds of inactivity.':
    edit!==null?'Changes apply to this session. The next start uses '+fmt(sim.defaults[i])+'.':
-   b.therapy?(!b.on?b.name+' heats in Filtration. Jets start at 100° for a 104° target.':
+   b.link?'Waiting for a verified reading. Use Reconnect in Heating & connection tests.':
+   b.therapy?(!b.on?b.name+' heats in Filtration. Jets start at '+fmt(sim.defaults[i]-4)+' for a '+fmt(sim.defaults[i])+' target.':
     b.jets?'Therapy is on. Tap a spray to return to Filtration.':b.jetsOff?'Filtration is on. Tap Jets to resume Therapy.':
     'Heating in Filtration. Tap Jets to start Therapy early.'+(queued?' Air is queued.':' Air can wait for jets.')):
    b.spa?'Heating pauses for '+sim.bodies[sim.controllers[b.controller].ids[0]].name+' until you stop the spa.':
-   b.phase==='paused'?sim.bodies[sim.attachedSpa(i)].name+' has priority. Press the display to view the spa.':b.name+' heat starts at 89°. Turning it off leaves scheduled filtration alone.';
-  q('.instructions').textContent=asleep||dim?'Press or turn once to wake the display.':
+   b.phase==='paused'?sim.bodies[sim.attachedSpa(i)].name+' has priority. Press the display to view the spa.':b.name+' heat starts at '+fmt(sim.defaults[i])+'. Turning it off leaves scheduled filtration alone.';
+  q('.instructions').textContent=
    network?network.hint:
    book?'Tap Back to return to the dial.':
-   menu?.page==='help'?'Turn to scroll. Tap Back at either end.':
+   menu?.page==='help'?'Tap Watch video for a QR code or turn to scroll.':
+   menu?.page==='video'?'Scan the code with your phone. Tap Back to return to Help.':
+   menu?.page==='About'?'Turn for license credits. Press or tap Back to return to Settings.':
    menu?.page==='settings'?'Turn to choose a setting. Press to open it.':
-   menu?.page==='Equipment'?'Tap Rename to change dial names, or Back to return.':
+   menu?.page==='Equipment'?(sim.order.length>1?'Tap the arrows to switch equipment. ':'')+'Tap Rename or Heat to for '+b.name+'.':
    menu?.page==='Rename'?'Turn for presets. Press to save all names, or tap Cancel to discard changes.':
    menu&&menu.items.length===0?'Tap Back to return to the dial.':
    page?'Turn to adjust. Press to save or tap Back to cancel.':
    utility?'Use Press display to open. Turn to switch screens.':
    live?'Turn to browse. Open Settings for the daily log.':
-   active?'Tap the temperature to adjust it. Use Press display to stop.':
-   (b.phase==='paused'?'Press to view '+sim.bodies[sim.attachedSpa(i)].name+'.':'Turn to choose. Use Press display to start.');
-  canvas.setAttribute('aria-label',asleep?'Display asleep':utility===4?'Help, press to open':utility?'Settings, press to open':
+   b.link?(canCancel()?'Tap Cancel jets to cancel the automatic start.':'Controls paused until the controller responds.'):
+   active?'Tap the temperature to adjust it. Press the glass away from controls to stop.':
+   (b.phase==='paused'?'Press to view '+sim.bodies[sim.attachedSpa(i)].name+'.':'Turn to choose. Click the power symbol or Press display to start.');
+  canvas.setAttribute('aria-label',utility===4?'Help, press to open':utility?'Settings, press to open':
    network?[network.title,...network.lines,menu.items[menu.pos],'Saved network '+sim.savedNetwork.name].join(', '):
    menu?.page==='help'?'Help, '+helpLines.slice(menu.pos,menu.pos+helpRows).join(' ').replaceAll('#',''):
-   menu?.page==='Equipment'?'Equipment, '+b.name+', Rename, Back':
+   menu?.page==='video'?'Watch video, scan QR code for https://youtu.be/cwrHpvNtZOs, Back':
+   menu?.page==='About'?'About, '+(menu.pos?credits.slice(menu.pos-1,menu.pos+4):aboutLines).join(', ')+', Back':
+   menu?.page==='Equipment'?'Equipment, '+b.name+', Rename, Heat to '+fmt(sim.defaults[i])+', Back':
+   menu?.page==='Heat to'?'Heat to '+fmt(menu.items[menu.pos])+', next start, '+b.name+', Press to save, Back':
    menu?.page==='Rename'?'Rename, '+menu.items[menu.pos]+', '+(q('.name-error').textContent||'Press to save')+', Cancel':
    menu?menu.page+', '+(menu.items[menu.pos]??'Back'):book?b.name+' '+book.key+' '+(book.list?'list':'graph'):
+   b.link?b.name+', '+(b.link.label||'Last reading')+', '+age(b.link.seconds)+' ago'+(canCancel()?', Cancel jets':''):
    edit!==null?'Set target '+fmt(edit):b.name+', '+(b.phase==='off'||b.phase==='paused'?status(b):fmt(b.temp)+', '+message(b))+
    (active&&b.spa?', '+jetText(b)+(b.blower?', air on':queued?', air queued':''):''));
   draw(performance.now());
@@ -874,7 +1046,7 @@ const dial=(()=>{
  const idlePeriod=15000;
  let idleSlot=0;
  function noteInput(){
-  idleSince=performance.now();idleSlot=0;asleep=dim=false;
+  idleSince=performance.now();idleSlot=0;dim=false;
  }
  function step(){
   const now=Date.now();
@@ -897,7 +1069,7 @@ const dial=(()=>{
    if(expired)select(next);
    idleSlot=slot;
   }else if(!running.length&&(utility||inPage())&&idle>=(book?60000:idlePeriod)){
-   const help=utility===4||menu?.page==='help';
+   const help=utility===4||['help','video'].includes(menu?.page);
    home();
    if(help){
     const pool=live?(read(0).active?0:-1):sim.bodies.findIndex(b=>!b.spa&&b.on);
@@ -906,15 +1078,12 @@ const dial=(()=>{
    expired=true;
   }
   dim=!running.length&&idle>=30000;
-  // Once the blank face is visible, only user input can wake it. Clock
-  // changes or a delayed refresh must never turn that first press into Start.
-  if(!running.length&&idle>=120000&&!live&&sim.phase(selected)==='off')asleep=true;
   return expired;
  }
  function beginInput(){
-  const expired=step(),wakeOnly=asleep||dim;
+  const expired=step();
   noteInput();
-  return !wakeOnly&&!expired;
+  return !expired;
  }
  function interact(action){
   if(beginInput())action();
@@ -926,7 +1095,7 @@ const dial=(()=>{
  }
  function turn(n){
   if(menu){
-   const end=menu.page==='help'?helpEnd:menu.items.length-1;
+   const end=menu.page==='help'?helpEnd:menu.page==='About'?credits.length-4:menu.items.length-1;
    menu.pos=Math.max(0,Math.min(end,menu.pos+n));
    if(menu.page==='Rename')choosePreset();
   }else if(book)browseTurn(n);
@@ -937,7 +1106,7 @@ const dial=(()=>{
  }
  function toggleLog(){if(book)book.list=!book.list}
  function changeTarget(){
-  if(utility||inPage()||live||sim.paused(selected)||!sim.bodies[selected].on)return;
+  if(utility||inPage()||live||sim.loss(selected)||sim.paused(selected)||!sim.bodies[selected].on)return;
   edit=sim.bodies[selected].target;
  }
  function toggleJets(){if(!utility&&!inPage()&&!live)sim.toggleJets(selected)}
@@ -953,12 +1122,50 @@ const dial=(()=>{
  });
  bind('.skip',()=>{
   const b=sim.bodies[selected];
-  if(sim.phase(selected)==='warming')sim.advance((b.target-b.temp)/b.rate);
+  if(sim.phase(selected)==='warming')sim.advance((sim.limit(selected)-b.temp)/b.rate);
  });
+ bind('.cold',()=>{
+  if(live||sim.therapy<0)return;
+  sim.coldEvening();select(sim.therapy);
+ });
+ bind('.linkTest',()=>{
+  if(live||inPage()||utility)return;
+  if(sim.loss(selected))sim.reconnect(selected);
+  else sim.disconnect(selected);
+ });
+ bind('.advance',()=>{if(!live)sim.advance(1)});
+ bind('.export-log',()=>{
+  if(live)return;
+  const anchor=document.createElement('a');
+  anchor.href=URL.createObjectURL(new Blob([JSON.stringify(sim.events,null,2)],{type:'application/json'}));
+  anchor.download='waterline-demo-events.json';anchor.click();
+  setTimeout(()=>URL.revokeObjectURL(anchor.href),1000);
+ });
+ bind('.import-log',()=>{if(!live)q('.history-file').click()});
+ q('.history-file').onchange=async e=>{
+  const site=sim,file=e.target.files?.[0];
+  e.target.value='';
+  if(!file||live)return;
+  let ok=false;
+  try{
+   if(file.size<=16*1024*1024){
+    const text=await file.text();
+    if(site!==sim||live)return;
+    ok=site.history.import(text);
+   }
+  }catch{}
+  q('.import-result').textContent=ok?'Estimates updated for this demo. Data stays in memory.':'Choose a Waterline heating CSV with usable readings, up to 16 MB.';
+  update();
+ };
  q('.pager').querySelectorAll('button').forEach(el=>el.onclick=()=>interact(()=>{if(!el.hidden)select(+el.dataset.viewId)}));
  q('.mode')?.querySelectorAll('button').forEach((el,k)=>el.onclick=()=>interact(()=>{live=!!k;home();refreshLayout();selected=order[0]}));
  q('.speed').onchange=e=>{step();speed=+e.target.value;noteInput();update()};
  q('.reset').onclick=()=>{
+  try{
+   for(const site of sites.values())localStorage.removeItem(journalKey(site));
+   for(const id of Object.keys(DialSession.layouts))localStorage.removeItem(defaultsKey(id));
+  }catch{}
+  q('.import-result').textContent='';
   sim=new DialSession();sites.clear();sites.set(sim.installation,sim);installations.value=sim.installation;refreshLayout();noteInput();last=Date.now();
   speed=1;brightness=100;q('.speed').value='1';tick=0;q('.rim').style.transform='';select(2);update();
  };
@@ -985,41 +1192,62 @@ const dial=(()=>{
   return {x,y,angle:Math.atan2(y,x),rim:Math.hypot(x,y)>120};
  }
  function tap(x,y){
+  // Hit-test the visible page once. Each recognized tap returns immediately,
+  // even if the control is disabled. Other glass acts as one display press.
   if(networkInfo()){
-   // Only the mechanical button can advance a network change.
    if(menu.items.length===2){
-    if(Math.abs(x)<=65&&Math.abs(y-15)<=15){menu.pos=0;networkPress()}
-   }else if(Math.abs(x)<=45&&Math.abs(y-(menu.page==='Phone setup'?75:67))<=16)exitSetup();
-   return;
+    if(Math.abs(x)<=65&&Math.abs(y-15)<=15){menu.pos=0;return networkPress()}
+    // Require deliberate selection for the network-changing action.
+    if(Math.abs(x)<=65&&Math.abs(y-51)<=15)return;
+   }else if(Math.abs(x)<=45&&Math.abs(y-(menu.page==='Phone setup'?75:67))<=16)return exitSetup();
+   return press();
   }
   if(menu?.page==='help'){
-   const row=menu.pos===0?0:menu.pos===helpEnd?helpRows-1:-1;
-   if(row>=0&&Math.abs(x)<=40&&Math.abs(y+120-helpY(row))<=16)home();
-   return;
+   if(menu.pos<=1&&Math.abs(x)<=60&&Math.abs(y+120-helpY(1-menu.pos,menu.pos))<=15)return openPage('video');
+   return press();
   }
-  if(menu?.page==='Equipment'&&Math.abs(x)<=47&&Math.abs(y-38)<=15)return startRename();
+  if(menu?.page==='video'||menu?.page==='About')return press();
+  if(menu?.page==='Equipment'){
+   if(sim.order.length>1&&Math.abs(y+55)<=14&&Math.abs(x)>=40&&Math.abs(x)<=89){
+    selected=sim.order[wrap(sim.order.indexOf(selected)+Math.sign(x),sim.order.length)];
+    return;
+   }
+   if(Math.abs(y-38)<=15){
+    if(Math.abs(x+55)<=41)return startRename();
+    if(Math.abs(x-43)<=53)return openPage('Heat to',heatOptions,sim.defaults[selected]-40);
+   }
+  }
   if(menu?.page==='Rename'){
-   if(Math.abs(x)<=45&&Math.abs(y-67)<=15)exitSetup();
-   return;
+   if(Math.abs(x)<=45&&Math.abs(y-67)<=15)return exitSetup();
+   if(Math.abs(x)>70&&Math.abs(y+13)<24)return turn(Math.sign(x));
+   return press();
   }
   if(book)return y>=75?home():toggleLog();
   if(menu||edit!==null){
+   if(menu?.page==='Heat to'){
+    if(Math.abs(x)<=43&&Math.abs(y-72)<=19)return openPage('Equipment');
+    if(Math.abs(x)>58&&Math.abs(y+11)<24)return turn(Math.sign(x));
+   }
    if(menu?.page!=='settings'&&Math.abs(x)<=43&&Math.abs(y-72)<=19)return home();
    if(edit!==null&&Math.abs(x)>58&&Math.abs(y+11)<24)return turn(Math.sign(x));
    if(menu?.page==='colors'&&Math.abs(x)>65&&Math.abs(y+11)<24)return turn(Math.sign(x));
+   return press();
+  }
+  if(utility||live)return press();
+  if(sim.loss(selected)){
+   if(canCancel()&&Math.abs(x)<=57&&Math.abs(y-67)<=16)sim.cancelAuto(selected,'Auto jets cancelled');
    return;
   }
-  if(utility||live)return;
   const b=sim.bodies[selected],active=b.on&&!sim.paused(selected);
   if(active){
-   if(Math.abs(y-43)<=20){
+   if(Math.abs(y-48)<=17){
     if(b.spa&&Math.abs(x+39)<=35)return blower();
-    if(Math.abs(x-(b.spa?38:0))<=39)return lightMenu();
-    return;
+    if(Math.abs(x-(b.spa?38:0))<=(b.spa?39:44))return lightMenu();
    }
    if(b.therapy&&y>=-61&&y<=2&&(x< -50||(b.jets&&x>58)))return toggleJets();
-   if(Math.abs(y+32)<=30&&Math.abs(x)<=57)return changeTarget();
+   if(Math.abs(y+28)<=30&&Math.abs(x)<=57)return changeTarget();
   }else if(Math.abs(x)<=44&&Math.abs(y-67)<=18)return lightMenu();
+  return press();
  }
  knob.onpointerdown=e=>{
   if(moving||e.button!==0)return;
@@ -1052,7 +1280,7 @@ const dial=(()=>{
  function frame(t){
   if(!qRoot.hidden&&!document.hidden){
    if(t-nextUpdate>=500){step();finishNetworkCheck();update();nextUpdate=t}
-   else if(t-lastFrame>40&&!inPage()&&!utility&&!asleep&&!reduced.matches&&(read(selected).phase==='warming'||read(selected).jets||read(selected).blower))draw(t);
+   else if(t-lastFrame>40&&!inPage()&&!utility&&!reduced.matches&&(read(selected).phase==='warming'||read(selected).jets||read(selected).blower))draw(t);
    else return requestAnimationFrame(frame);
    lastFrame=t;
   }

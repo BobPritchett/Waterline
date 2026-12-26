@@ -28,6 +28,7 @@ class Demo {
   };
 
   Body body[3]{};
+  int defaults[3]={89,104,104};
   int speed = 1;
   uint64_t now = 0;
   int first = 0;

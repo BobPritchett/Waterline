@@ -137,6 +137,20 @@ bool panelTests() {
         panel.body[0].temp != 84.5f || panel.body[1].active || panel.body[1].enabled ||
         !isnan(panel.body[1].temp) || panel.body[1].target != 104 || panel.air != 81 ||
         panel.count != 8) return false;
+    Inventory cache;
+    auto monitored = [&](uint32_t ip,bool reused,Fixture::Case fault){
+        Fixture transport;
+        transport.pass=reused?1:0;
+        transport.fault=fault;
+        return sample(transport,panel,&cache,ip);
+    };
+    if(monitored(1,false,Fixture::Normal)!=Result::Ok || cache.count!=11 ||
+       !cache.valid(1,cache.obtained+299999) || cache.valid(1,cache.obtained+300000) ||
+       monitored(1,true,Fixture::Normal)!=Result::Ok || !same(panel.identity,expected) ||
+       monitored(1,true,Fixture::Changed)!=Result::Ok || same(panel.identity,expected) ||
+       monitored(2,false,Fixture::Normal)!=Result::Ok ||
+       monitored(2,true,Fixture::Partial)!=Result::Invalid || cache.count ||
+       monitored(2,false,Fixture::Normal)!=Result::Ok)return false;
     return run(Fixture::Closed) == Result::Disconnected && run(Fixture::TimedOut) == Result::Timeout &&
            run(Fixture::Partial) == Result::Invalid && run(Fixture::InvalidCode) == Result::Invalid &&
            same(panel.identity, expected) && run(Fixture::Changed) == Result::Ok &&

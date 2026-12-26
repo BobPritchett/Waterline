@@ -1,6 +1,7 @@
 // Run the production worker's sequence logic against two in-memory controllers.
 // No board library, LAN transport or saved credentials are linked here.
 #include "../include/control.h"
+#include "../include/events.h"
 #include <atomic>
 #include <cassert>
 #include <cstdio>
@@ -8,8 +9,9 @@
 
 using namespace waterline;
 using IPAddress=uint32_t;
-enum class Dispatch { Blocked, NoChange, Sent, Uncertain, Rejected };
+enum class Dispatch { Blocked, NoChange, Sent, Uncertain, Rejected, Unavailable };
 static std::atomic<bool> simulating{false}, submitting{false};
+static std::atomic<bool> cancelRequested{false};
 static std::atomic<uint32_t> epoch{1};
 static uint32_t now=100,writeEpoch=1;
 static uint32_t millis(){return now;}
@@ -19,6 +21,7 @@ static int requests=0;
 static int uxQueueMessagesWaiting(int){return 0;}
 static struct {bool isConnected(){return true;}} WiFi;
 static bool allowed(){return writeEpoch==epoch.load() && !simulating.load();}
+static bool autoAllowed(){return allowed() && !cancelRequested.load() && !submitting.load();}
 static int identify(int,const char* id){return strcmp(id,"master")==0?1:0;}
 static int layoutHint(const Panel& p){return identify(0,p.identity);}
 
@@ -31,6 +34,8 @@ struct Fixture {
     struct {int site=0;} saved;
     uint32_t pollAt=0;
     bool loseAck=false, reject=false, interrupt=false, externalTarget=false, scheduled=false;
+    int unavailableAt=-1;
+    bool cancelAtCheck=false;
     uint32_t latency=0;
     void publish(){}
     PanelResult readPanel(IPAddress ip,Panel& p){
@@ -41,6 +46,8 @@ struct Fixture {
                       Change& c,bool(*permit)()){
         Panel& p=wire[ip-1];
         delay(latency);
+        if(int(sent.size())==unavailableAt)return Dispatch::Unavailable;
+        if(cancelAtCheck)cancelRequested=true;
         if(millis()-began>15000 || !permit() || !sameState(expected,p,i.view,i.action) ||
            (automatic && i.action==Control::JetsOn && !readyForJets(p,int(expected.body[0].target))))
             return Dispatch::Blocked;
@@ -152,9 +159,10 @@ int main(){
     Fixture early;
     early.perform(start);
     early.perform({A::JetsOn,2});early.perform({A::JetsOff,2});
-    assert(early.state.warming && early.wire[1].body[0].active);
+    assert(!early.state.warming && early.wire[1].body[0].active);
     early.wire[1].body[0].temp=100;early.tick();
-    assert(early.wire[1].body[1].active);
+    assert(!early.wire[1].body[1].active);
+    early.perform({A::JetsOn,2});
     early.wire[1].body[1].temp=100;
     early.wire[1].body[0].temp=90;early.tick();
     early.perform({A::JetsOff,2});
@@ -186,6 +194,74 @@ int main(){
     Fixture boot;
     boot.wire[1]=reconnect.wire[1];boot.tick();
     assert(boot.sent.empty());
+    for(auto result:{PanelResult::Tcp,PanelResult::Timeout,PanelResult::Disconnected}){
+        Fixture transient;
+        transient.perform(start);transient.perform(air);
+        assert(!transient.fastPollNeeded());
+        transient.wire[1].body[0].temp=94;
+        transient.wire[1].result=result;
+        transient.tick();
+        assert(transient.pausedJets && transient.state.warming && !transient.state.airQueued);
+        now+=240000;
+        transient.tick();
+        assert(transient.pausedJets && transient.sent.size()==2 && !transient.fastPollNeeded());
+        transient.wire[1].result=PanelResult::Ok;
+        transient.wire[1].body[0].temp=99;
+        transient.tick();
+        assert(!transient.pausedJets && transient.state.warming && transient.fastPollNeeded());
+        transient.wire[1].body[0].temp=100;
+        transient.tick();transient.tick();
+        assert(transient.sent.size()==4 && transient.wire[1].body[1].active);
+        assert(!transient.fastPollNeeded());
+    }
+    for(int changed=0;changed<10;changed++){
+        auto savedTime=now;
+        now=UINT32_MAX-3000; // the deadline can straddle a millis() wrap
+        Fixture gap;
+        gap.perform(start);gap.perform(air);
+        ++epoch;
+        gap.linkInterrupted();
+        gap.state.generation=epoch.load();
+        now+=changed==1?300000:299999;
+        auto& master=gap.wire[1];
+        master.body[0].temp=101;
+        switch(changed){
+        case 2: master.body[0].target=103;break;
+        case 3: master.body[1].mode=2;break;
+        case 4: master.body[0].mode=1;break;
+        case 5: strcpy(master.identity,"unknown");break;
+        case 6: master.result=PanelResult::Ambiguous;break;
+        case 7: master.body[0].active=false;master.body[1].active=true;break;
+        case 8: master.blowerOn=true;break;
+        case 9: gap.cancelSession();break;
+        }
+        gap.tick();gap.tick();
+        assert(!gap.state.airQueued && !gap.state.warming && gap.sent.size()==(changed?2:4));
+        now=savedTime;
+    }
+    for(int step:{0,1}){
+        Fixture preflight;
+        preflight.perform(start);
+        preflight.wire[1].body[0].temp=100;
+        preflight.unavailableAt=2+step;
+        preflight.tick();
+        assert(preflight.state.warming==!step && preflight.sent.size()==size_t(2+step));
+        preflight.unavailableAt=-1;
+        preflight.tick();preflight.tick();
+        assert(preflight.sent.size()==(step?3:4) && !preflight.state.warming);
+    }
+    Fixture withdraw;
+    withdraw.perform(start);
+    withdraw.cancelAtCheck=true;
+    withdraw.wire[1].body[0].temp=101;
+    withdraw.tick();cancelRequested=false;withdraw.tick();
+    assert(!withdraw.state.warming && withdraw.sent.size()==2);
+    Fixture uncertainJets;
+    uncertainJets.perform(start);
+    uncertainJets.loseAck=true;
+    uncertainJets.wire[1].body[0].temp=100;
+    uncertainJets.tick();uncertainJets.loseAck=false;uncertainJets.tick();
+    assert(!uncertainJets.state.warming && uncertainJets.sent.size()==3);
     Fixture shared;
     shared.perform({A::Start,0,89});
     assert(shared.wire[0].body[0].active && shared.wire[0].body[0].enabled);

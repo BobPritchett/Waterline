@@ -1,6 +1,16 @@
 # Waterline
 
-Waterline includes a read-only IntelliCenter dashboard, a self-contained simulator and [native ELECROW firmware](firmware/README.md). Only the physical knob supports direct equipment commands. The PC and browser have no equipment write path. See the [firmware handoff](ELECROW.md) for the interaction design and outage behavior.
+Waterline is a rotary pool and spa controller I designed for my Pentair IntelliCenter setup. Turn the ring to choose a pool or spa, press to start or stop it, and tap the temperature to adjust the target. The dial shows how the water is warming and when the jets should start.
+
+**[Try the knob simulator](https://bobpritchett.github.io/Waterline/)** · [Watch the video on YouTube](https://youtu.be/cwrHpvNtZOs) · [Build the physical knob](firmware/README.md)
+
+I’ve tested Waterline on my own equipment, but I have limited operating history and data. I’m sharing it as a starting point for developers building their own controllers. Pentair does not officially support or endorse Waterline.
+
+**Use at your own risk.** Only the physical knob sends equipment commands. A press on an awake equipment dial can start or stop equipment immediately. Check your installation’s equipment mappings and verify the results at the controller. The browser simulator uses synthetic data, and the optional PC dashboard is read-only.
+
+Designed by [Bob Pritchett](https://BobPritchett.com). Waterline’s original code is available under the [MIT License](LICENSE). See [third-party credits and licenses](THIRD_PARTY_NOTICES.md) and the [interaction and outage notes](ELECROW.md).
+
+[Pentair](https://www.pentair.com/legal/registrations.html) and [IntelliCenter](https://ttabvue.uspto.gov/ttabvue/ttabvue-91247971-OPP-1.pdf#page=24) are trademarks of Pentair Water Pool and Spa, Inc. or its affiliates. They identify the equipment I used.
 
 ## Run the offline demo
 
@@ -53,22 +63,34 @@ The ETA uses a linear fit to the last 45 minutes at most of continuous heat dema
 
 ## Knob prototype
 
-Try [Waterline-demo.html](Waterline-demo.html) after building, or open [Knob](http://127.0.0.1:8765/#knob) in the optional dashboard. The [device firmware](firmware/README.md) uses the same dial gestures. A mechanical click on an awake live equipment dial immediately starts or stops it. Use Settings → Enter Demo for practice.
+Try the [online simulator](https://bobpritchett.github.io/Waterline/), open the locally built `Waterline-demo.html`, or open [Knob](http://127.0.0.1:8765/#knob) in the optional dashboard. The [device firmware](firmware/README.md) uses the same dial gestures. A mechanical click on an awake live equipment dial immediately starts or stops it. Use Settings → Enter Demo for practice.
 
 - **Demo installation** starts on Pool + two spas. Choose **Discover** to review that layout, or select Pool + attached spa, Pool only, Standalone spa, or Two pools + attached spa and then choose **Discover**. The phone shows the simulated Pentair property name (`SYSTEM.PROPNAME`) for each controller. Waterline capitalizes the property name for the dial and adds “Spa” for an attached spa. The default properties “Pool” and “Master spa” give three dials named Pool, Pool Spa and Master Spa. You can also reach this review after changing demo Wi-Fi.
 - Choose preset names or **Custom…** for any pool or spa. Use distinct names of up to 16 printable ASCII characters. **Confirm equipment** applies the dials. Cancelling leaves the current installation unchanged. Names affect only Waterline labels. For example, an attached spa called Master Spa still starts its jets immediately. Each installation keeps its own names, sessions and Wi-Fi in memory until reset or reload. Inactive installations pause while you try another one.
 - To rename an existing dial, select it and open **Settings → Equipment → Rename**. Rotate to a preset and use **Press display** to save, or edit one or more names on the simulated phone and choose **Save names**. Cancel discards all edits. Neither Wi-Fi setup nor discovery runs during a rename. The Pentair column shows example controller labels. Filtration and Therapy describe two modes of one standalone spa.
-- Drag the metal ring, scroll or use the arrows to cycle through the confirmed equipment, Settings and Help. Only **Press display** simulates a mechanical press. Clicks on the glass are taps, even when held. Menu lists stop at each end.
-- Press to start or stop. Tap the large temperature, rotate to adjust and press to save. Back or 15 seconds of inactivity discards an edit. A new session starts at 104° for either spa and 89° for Pool. An inactive dial hides its temperature.
-- Master Spa heats in Filtration and switches to Therapy four degrees below target. Tap the Jets text to start early, or tap a spray to return to Filtration. Below threshold automatic start resumes. Air can be queued while waiting for automatic jets. Tap Air again to cancel. Turning jets off clears Air. Stopping clears Air, both heating requests and manual circulation. Simulated scheduled filtration can continue independently.
+- Drag the metal ring, scroll or use the arrows to cycle through the confirmed equipment, Settings and Help. Click an on-screen control to tap it. In the browser, clicking empty glass also works like **Press display**. The physical knob still needs a mechanical click. Menu lists stop at each end.
+- Press to start or stop. Tap the large temperature, rotate to adjust and press to save for this session. Back or 15 seconds of inactivity discards an edit. **Settings → Equipment → Heat to** sets each dial’s next starting target. The initial defaults are 104° for spas and 89° for pools. Simulator defaults are kept separately by installation where browser storage is available. Reset demo clears them. An inactive dial hides the temperature.
+- **Help → Watch video** displays the training QR code. **Settings → About** shows Waterline credits. Turn for notices and press or tap Back to return.
+- Master Spa heats in Filtration and switches to Therapy four degrees below target. Tap the Jets text to start early, or tap a spray to return to Filtration. A manual jets stop cancels automatic jets for the session. Air can be queued while waiting for automatic jets. Tap Air again to cancel. Turning jets off clears Air. Stopping clears Air, both heating requests and manual circulation. Simulated scheduled filtration can continue independently.
 - Pool Spa starts jets immediately and takes priority over Pool. Stopping it returns Pool to its previous setting. The Pool dial controls heating. While paused, pressing takes you to Pool Spa.
 - Tap Lights even while off. A filled button means the light is on. Rotate to preview a color, show, Off or Restore, then press to apply. Restore recalls the initial program for that body. The base follows the displayed spa’s applied light color or show while the spa runs, including at target. Turning off the spa or light removes the glow. The screen ring still shows heating and holding.
-- While a spa is on, the display stays bright and returns to it after 15 seconds of inactivity. Two active spas alternate every 15 seconds. Input restarts the countdown. With no spa running, the display dims after 30 seconds and sleeps after two minutes on an off screen. The first interaction wakes it.
+- While a spa is on, the display stays bright and returns to it after 15 seconds of inactivity. Two active spas alternate every 15 seconds. Input restarts the countdown. With no spa running, the display stays lit at 50% of the selected brightness after 30 seconds, or 70% with pool heat enabled. The first interaction works immediately.
 - Settings includes Daily log for the last body, Equipment, simulated network information, Brightness and Demo speed. Tap the graph to browse minutes. With no spa running the log stays open for a minute without input. Turn to Help and press to open it. Scroll with the ring and tap Back at either end. Help closes after 15 seconds. All idle timers use real time. Demo speed and skips advance the active installation. Reset demo clears the session.
 - **Settings → Network → Change Wi-Fi** starts on Cancel. Rotate to Continue and use **Press display**. The simulated phone appears beside the dial. Use **Scan QR code → Join** or join Waterline-Demo manually with the temporary password on the dial. This offline demo creates no Wi-Fi network and uses no camera.
 - On the simulated phone, open the setup page, enter the code on the knob, and choose a fictional home network. Use only the demo password `sunbeam8`. **Other** lets you type a demo network name. Garden and Home reach all controllers, Terrace reaches only A, Studio reaches only B, Guest reaches neither, and Cabin fails to join. The network changes only after discovery finds every controller for that installation and you confirm the equipment. Cancel or leave the phone idle for five minutes to discard the setup. Reloading returns to Home.
 - With the knob focused, use arrows to turn, T for target, J for Master Spa jets, A for Air, L for Lights and Escape to cancel.
 - The optional dashboard’s Live view stays read-only. Offline simulation uses synthetic readings and has no network access.
+
+### Heating and connection tests
+
+Expand **Heating & connection tests** below Demo time.
+
+To seed a private build, run `python build_demo.py --history <exported-history.csv>` with Node.js available. This embeds binned rates and peak temperatures in the offline demo for the default layout. Names, timestamps and individual readings stay out of the build. Use plain `python build_demo.py` to rebuild a synthetic-only copy before sharing.
+
+- With the standalone spa off, choose **Cold evening** and use **Press display**. The dial shows the target and approximate local time to reach it or a typical cold-weather peak. Try **Skip to jets** or **Skip to peak**.
+- Choose **Disconnect** on a warming spa. **+1 min** advances the simulated clock. The dial keeps the last reading and gradually shows Updating, Reconnecting and Connection lost. **Reconnect** within five simulated minutes to resume pending jets after verification. Tap **Cancel jets** during the outage or wait five minutes to cancel. Lost contact clears queued Air immediately.
+- **Export events** saves the latest 256 simulation events as JSON. The browser retains these per installation where storage is available. **Reset demo** clears the visited installations’ histories. Wi-Fi credentials, names and imported readings stay out of this journal.
+- **Load heating CSV** accepts the knob's heating export with columns `utc_minute,mode,water_f,air_f,target_f,demand`. The simulator uses it in memory to estimate heating rates and sustained peaks. It never changes a target or starts equipment based on an estimate.
 
 ## Equipment timeouts
 

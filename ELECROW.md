@@ -34,6 +34,24 @@ Record the panel identity, firmware, roles, addresses, mode and circuit assignme
 - Use Pentair property names for default labels and allow local renaming through Equipment. Network changes require a deliberate setup flow, successful controller checks and equipment confirmation. See the [operating guide](firmware/README.md#private-setup).
 - Record water per active mode and air per panel about once per minute on device. Use timestamped, bounded local storage and batch writes for flash wear. Mark gaps and stale samples. Do not treat an untimed last reading as current. Hide water readings older than 15 minutes. Port trend checks from [recorder.py](recorder.py) and test disconnects, target changes, sensor rounding and clock shifts.
 
+## Settings → About
+
+**About** appears just before **Back** in Settings on the physical knob, its Demo mode and the browser simulator. Help is a separate dial. The first screen fits the circular display without scrolling.
+
+| Line | Display |
+| --- | --- |
+| Heading | Waterline |
+| Version | Current firmware build ID, or “Browser simulator” in the browser |
+| Credit | Designed by Bob Pritchett |
+| More info | BobPritchett.com |
+| Action | Back |
+
+Turn the ring to see the Waterline MIT credit and the location of the [third-party notices](THIRD_PARTY_NOTICES.md) at `github.com/BobPritchett/Waterline`. The address spans two lines on the display.
+
+Press the display or tap Back to return to the About row in Settings. The usual 15-second idle return and input guard apply. The knob shows the same build ID as at startup. The browser’s accessible label includes the credit and website.
+
+The [firmware UI tests](firmware/test/ui.inc) and [browser tests](test_dial.cjs) cover navigation, scrolling, Back and timeout. Navigating About leaves equipment, mode and network setup unchanged.
+
 ## Supervised verification
 
 Use the app as an independent check during normal supervised use. Check the selected view, active circuit, target, pump activity, heater request, light program and blower. Confirm the actual outputs locally. Test cancellation and changed conditions with fixtures before live use. If readings differ, pause and inspect the panel before issuing another command. Keep servicing and fault diagnosis with qualified personnel.

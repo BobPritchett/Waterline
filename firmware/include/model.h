@@ -3,6 +3,8 @@
 #include <time.h>
 #include <math.h>
 
+inline constexpr char firmwareBuild[]="WL-1.3.1-r3";
+
 enum class PanelResult : uint8_t { Ok, Tcp, Timeout, Invalid, Disconnected, Memory, Ambiguous, Searching };
 enum class Control : uint8_t { None, Start, Stop, SetTarget, JetsOn, JetsOff, AirOn, AirOff, Color, Restore };
 struct Intent {
@@ -27,7 +29,8 @@ struct Body {
     // Derived by history
     float recent=NAN;
     int ageSec=-1, etaSec=-1;
-    bool stalled=false;
+    bool stalled=false, nearTarget=false, estimated=false;
+    float etaTarget=NAN; // Forecast destination in F, independent of the controller target.
 };
 struct Panel {
     PanelResult result=PanelResult::Searching;
@@ -45,13 +48,27 @@ struct Panel {
     char equipment[32][36]={};
     int count=0;
 };
+// Internal heap only. The external PSRAM used for history is separate.
+struct DeviceHealth {
+    uint64_t uptimeSec=0;
+    uint32_t freeBytes=0, minimumBytes=0, largestBytes=0;
+
+    int fragmentation() const {
+        if(!freeBytes || largestBytes>freeBytes)return -1;
+        return int((100ULL*(freeBytes-largestBytes)+freeBytes/2)/freeBytes);
+    }
+};
 struct Model {
+    DeviceHealth device;
+    uint8_t heatTo[3]{};
     bool present[3]={true,true,true};
     bool extraPool=false, namesOnly=false, reviewing=false, phoneJoined=false;
     char names[3][33]{}, defaultNames[3][33]{}, reviewNames[3][33]{};
     Panel panels[2]; // shared, therapy
     bool associated=false, hasIP=false, mdns=false, clockValid=false;
     int candidates=0, rssi=0;
+    int events=0;
+    bool eventStorage=false;
     char network[32]="Starting";
     char ap[24]={}, code[20]={};
     bool setup=false;
@@ -67,10 +84,11 @@ struct Model {
 };
 struct UiOutput {
     uint8_t brightness=100;
+    int defaultView=-1, defaultTarget=0;
     int renameView=-1, view=-1;
     char rename[33]{};
     bool editNames=false;
     Intent intent;
-    bool startSetup=false, stopSetup=false, demo=false;
+    bool startSetup=false, stopSetup=false, demo=false, cancelJets=false;
     uint32_t rgb[16]={}; // 0xRRGGBB samples clockwise from 12 o'clock
 };

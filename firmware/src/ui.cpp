@@ -38,15 +38,16 @@ constexpr Palette lights[] = {
 constexpr Palette holdRing = {"", 3, {0xFF5845, 0xFF8470, 0xFA393F}};
 constexpr Palette heatRing = {"", 4, {0xFF4F50, 0xFF5248, 0x318BFF, 0x35BAFF}};
 enum Page { Home, Menu, Help, Colors, Brightness, Speed, Edit, Graph, List,
-            Equipment, Rename, Network, ChangeWifi, Diagnostics };
+            Equipment, Rename, Network, ChangeWifi, Diagnostics, HeatTo, About, Video };
 constexpr int settingsView = 3, helpView = 4;
+constexpr int diagnosticsPages = 4;
 constexpr uint32_t transitionMs = 700;
 constexpr int restorePosition = 1 + std::size(lights);
 constexpr int speeds[] = {1, 60, 300};
 constexpr const char* settings[] = {
-    "Daily log", "Equipment", "Network", "Brightness", "Enter Demo", "Back"};
+    "Daily log", "Equipment", "Network", "Brightness", "Enter Demo", "About", "Back"};
 constexpr const char* demoSettings[] = {
-    "Daily log", "Equipment", "Network", "Brightness", "Demo speed", "Exit Demo", "Back"};
+    "Daily log", "Equipment", "Network", "Brightness", "Demo speed", "Exit Demo", "About", "Back"};
 
 // Bind direct interaction to what was last drawn. Never reinterpret an old
 // Stop, adjustment or light choice after a mode or connection change.
@@ -82,7 +83,8 @@ struct State {
   int selected = 2, utility = 0, liveSelection = 2;
   int pos = 0, draft = 0, daysBack = 0, cursor = -1;
   int brightness = 100, liveBrightness = 100;
-  bool demo = false, asleep = false, dim = false, started = false;
+  bool demo = false, started = false, cancelShown = false;
+  int idlePercent = 100;
   bool shown = false, idleGuard = false;
   Demo sim;
   char aliases[3][33]{};
@@ -112,7 +114,7 @@ struct State {
   void wake() {
     idleSince = lastMs;
     idleSlot = 0;
-    asleep = dim = false;
+    idlePercent = 100;
   }
 } ui;
 
@@ -130,6 +132,12 @@ bool present(const Model& m, int i) {
 bool spaView(const Model& m, int i) {
   return i == 1 || (i == 2 && (ui.demo || !m.extraPool));
 }
+
+int startTemp(const Model& m,int i){
+  if(ui.demo)return ui.sim.defaults[i];
+  return waterline::targetOK(m.heatTo[i]) ? m.heatTo[i] : spaView(m,i)?104:89;
+}
+int aboutRow(){return ui.demo?int(std::size(demoSettings))-2:int(std::size(settings))-2;}
 
 const char* defaultName(const Model& m, int i) {
   if (!ui.demo && m.defaultNames[i][0]) return m.defaultNames[i];
@@ -164,7 +172,17 @@ struct Views {
 };
 
 bool fresh(const Panel& p) {
-  return p.result == PanelResult::Ok && ui.lastMs - p.sampledMs <= 90000;
+  return p.result == PanelResult::Ok && ui.lastMs - p.sampledMs < 30000;
+}
+
+const char* connectionNote(const Panel& p,uint32_t now) {
+  if (p.result==PanelResult::Ambiguous) return "Check equipment";
+  const uint32_t age=now-p.sampledMs;
+  if (!p.identity[0] && age<90000) return "Connecting...";
+  if (age<30000) return "Last reading";
+  if (age<90000) return "Updating...";
+  if (age<180000) return "Reconnecting...";
+  return "Connection lost";
 }
 
 struct LiveView {
@@ -338,6 +356,7 @@ void saveName(const Model& m, UiOutput& out) {
 }
 
 void choose(const Model& m) {
+  if (ui.pos==aboutRow()) return ui.open(About);
   switch (ui.pos) {
     case 0: return ui.open(Graph);
     case 1: return ui.open(Equipment);
@@ -353,19 +372,34 @@ void choose(const Model& m) {
 }
 
 struct HelpText {
-  const char* lines[64]{};
+  const char* lines[96]{};
+  char headings[3][36]{};
+  char temps[3][32]{};
   int count = 0;
+  int rowY(int row,int offset) const {
+    constexpr int top[]={63,97,127,150,172};
+    if(!offset)return top[row];
+    int y=offset==1?68:72;
+    for(int k=offset+1;k<=offset+row;++k){
+      if(k==count-1)return 172;
+      bool heading=lines[k][0]=='#' || lines[k-1][0]=='#';
+      y+=k==2?29:heading?26:22;
+    }
+    return y;
+  }
   void add(std::initializer_list<const char*> set) {
     for (auto text : set) if (count < int(std::size(lines))) lines[count++] = text;
   }
   explicit HelpText(const Model& m) {
-    add({"Back","#Using the dial","Turn to pick a screen.","Press the display","to start or stop.",
+    add({"Back","Watch video","#Using the dial","Turn to pick a screen.","Press to start or stop.",
          "#Temperature","Tap the temperature,","turn to set the target,","then press to save."});
     int spas=0;
     for (int i : {2,1,0}) {
       if (!present(m,i)) continue;
-      add({nameOf(m,i)});
-      if (!spaView(m,i)) add({"Press to heat to 89°.","Stopping heat leaves","filtration on schedule."});
+      snprintf(headings[i],sizeof(headings[i]),"#%s",nameOf(m,i));
+      snprintf(temps[i],sizeof(temps[i]),"Starts at %d°.",startTemp(m,i));
+      add({headings[i],temps[i]});
+      if (!spaView(m,i)) add({"Stopping heat leaves","filtration on schedule."});
       else if (i==2)
         add({"Filtration heats first.","Jets start 4° below","the target. Tap Jets","to start them early.",
              "Tap a spray to stop","the jets. Air waits","until jets are on."});
@@ -375,10 +409,16 @@ struct HelpText {
     add({"#Lights","Filled means on.","Tap Lights and turn","to preview. Press to",
          "apply or tap Back","to cancel."});
     if (spas) add({"The base matches","the lights while","the spa runs."});
-    add({"#Daily log","Open Settings, then","Daily log. Turn for days.","Tap for minutes.",
+    add({"#Starting target","Settings, Equipment,","then tap Heat to.","Turn and press to save.",
+         "#Daily log","Open Settings, then","Daily log. Turn for days.","Tap for minutes.",
          "#Equipment names","In Settings, choose","Equipment, then tap","Rename. Turn to pick.","Press to save."});
     if (!ui.demo) add({"Choose Custom for","phone entry.","#Change Wi-Fi","Open Network in",
-         "Settings. Turn to","Change Wi-Fi, then","press. Continue to","setup on the phone."});
+         "Settings. Turn to","Change Wi-Fi, then","press. Continue to","setup on the phone.",
+         "#Device health","Open Network, tap","the status, then turn","to the last page.",
+         "#Heat estimates","The time estimates","when water will be","near the target.",
+         "Cold weather can","limit the peak.",
+         "#Reconnecting","Auto jets can wait","up to five minutes.","Tap Cancel jets to",
+         "clear that request.","Use the Pentair app","to stop heat offline."});
     if (spas) add({"#Idle display","The active spa returns","after 15 seconds."});
     if (spas>1) add({"Two active spas","alternate every 15s."});
     add({"Back"});
@@ -391,7 +431,9 @@ bool idle(const Model& m) {
   for (int i : {2,1}) {
     if (!present(m,i) || !spaView(m,i)) continue;
     const LiveView v{m,i};
-    if (ui.demo ? ui.sim.body[i].on : v.online && v.on) running[count++] = i;
+    bool recent=v.p.identity[0] && ui.lastMs-v.p.sampledMs<90000 &&
+                v.p.result!=PanelResult::Ambiguous;
+    if (ui.demo ? ui.sim.body[i].on : recent && v.on) running[count++] = i;
   }
   uint32_t age = ui.lastMs - ui.idleSince;
   uint32_t slot = age / 15000;
@@ -406,7 +448,7 @@ bool idle(const Model& m) {
     if (changed) ui.select(next);
     ui.idleSlot = slot;
   } else if (!count && inPage && age >= (ui.page==Graph || ui.page==List ? 60000u : 15000u)) {
-    bool help = ui.page==Help || ui.utility==helpView;
+    bool help = ui.page==Help || ui.page==Video || ui.page==About || ui.utility==helpView;
     ui.open(Home);
     if (help) {
       for (int i : {0,2}) {
@@ -417,15 +459,15 @@ bool idle(const Model& m) {
     }
     changed = true;
   }
-  ui.dim = !count && age >= 30000;
-  // The Pentair app can start a spa while this dial is asleep.
-  // Preserve the idle cadence and guard input during the wake transition.
-  if (count && ui.asleep) {
-    ui.asleep=false;
-    changed=true;
-  } else if (!count && age >= 120000 && !ui.utility && ui.page==Home) {
-    const LiveView v{m};
-    if (ui.demo || v.online) ui.asleep=ui.demo ? !ui.sim.body[ui.selected].on : !v.on;
+  ui.idlePercent=100;
+  if (!count && age>=30000) {
+    ui.idlePercent=50;
+    for(int i : {0,2}) {
+      if (!present(m,i) || spaView(m,i)) continue;
+      const LiveView pool{m,i};
+      if (ui.demo ? ui.sim.body[i].on : pool.online && pool.on)
+        ui.idlePercent=70;
+    }
   }
   return changed;
 }
@@ -449,7 +491,7 @@ void press(const Model& m, UiOutput& out) {
       if (ui.utility==helpView) return ui.open(Help);
       if (ui.demo ? ui.sim.paused(i) : v.online && v.paused) return ui.select(1);
       if (ui.demo) return ui.sim.toggle(i);
-      return sendAction(v,v.powerAction(),out,v.on ? 0 : v.spa ? 104 : 89);
+      return sendAction(v,v.powerAction(),out,v.on ? 0 : startTemp(m,i));
     case Menu: return choose(m);
     case Edit:
       ui.open(Home);
@@ -474,6 +516,12 @@ void press(const Model& m, UiOutput& out) {
       return;
     }
     case Rename: return saveName(m,out);
+    case HeatTo:
+      if(ui.demo)ui.sim.defaults[i]=ui.draft;
+      else {out.defaultView=i;out.defaultTarget=ui.draft;}
+      return ui.open(Equipment);
+    case About: return ui.open(Menu,aboutRow());
+    case Video: return ui.open(Help);
     case Brightness: ui.brightness=(ui.pos+1)*25; break;
     case Speed: ui.sim.speed=speeds[ui.pos]; break;
     case Network:
@@ -513,13 +561,31 @@ void touch(const Model& m, int x, int y, UiOutput& out) {
     case Diagnostics:
       if (y>=183) ui.open(Network);
       return;
-    case Help:
-      if ((!ui.pos && hit(120,68,40)) ||
-          (ui.pos==HelpText(m).count-5 && hit(120,172,40))) ui.open(Home);
+    case Help: {
+      HelpText page(m);
+      if ((!ui.pos && hit(120,page.rowY(0,0),40,15)) ||
+          (ui.pos==page.count-5 && hit(120,page.rowY(4,ui.pos),40,15))) ui.open(Home);
+      else if(ui.pos<=1 && hit(120,page.rowY(1-ui.pos,ui.pos),60,15)) ui.open(Video);
+      return;
+    }
+    case Video:
+      if(hit(120,207,44))ui.open(Help);
+      return;
+    case About:
+      if(hit(120,192,44))ui.open(Menu,aboutRow());
       return;
     case Equipment:
-      if (hit(120,158,47,15)) return press(m,out);
+      if (hit(65,158,41,15)) return press(m,out);
+      if (hit(163,158,54,15)) {
+        ui.draft=startTemp(m,i);
+        return ui.open(HeatTo);
+      }
       if (hit(120,192,43)) ui.open(Home);
+      return;
+    case HeatTo:
+      if (hit(120,192,43)) ui.open(Equipment);
+      else if(abs(y-109)<24 && abs(x-120)>60)
+        ui.draft=clampInt(ui.draft+(x>120?1:-1),40,104);
       return;
     case Rename:
       if (hit(120,187,45)) ui.open(Equipment);
@@ -540,13 +606,17 @@ void touch(const Model& m, int x, int y, UiOutput& out) {
     case Home: break;
   }
   if (ui.utility) return;
+  if (!ui.demo && !v.online) {
+    if (v.warming && ui.cancelShown && hit(120,188,61,16)) out.cancelJets=true;
+    return;
+  }
   const auto& b=ui.sim.body[i];
   const bool active=ui.demo ? b.on && !ui.sim.paused(i) : v.on && !v.paused;
-  if (active && v.spa && hit(81,163,35,20)) {
+  if (active && v.spa && hit(81,168,35,20)) {
     if (ui.demo) return ui.sim.air(i);
     return sendAction(v,v.airAction(),out);
   }
-  if (active ? hit(v.spa ? 158 : 120,163,39,20) : hit(120,187,44,18)) {
+  if (active ? hit(v.spa ? 158 : 120,168,39,20) : hit(120,187,44,18)) {
     if (!ui.demo && (!v.matches(ui.binding,Control::Color) || !v.light.known))
       return ui.notify("Light unavailable");
     ui.open(Colors,std::max(0,appliedLight(m)+1));
@@ -556,7 +626,7 @@ void touch(const Model& m, int x, int y, UiOutput& out) {
     sendAction(v,v.jetsAction(),out);
   } else if (active && hit(120,88,57,30)) {
     if (!ui.demo && (!v.matches(ui.binding,Control::SetTarget) ||
-        !v.allows(Control::SetTarget,v.spa ? 104 : 89))) return ui.notify("Target unavailable");
+        !v.allows(Control::SetTarget,startTemp(m,i)))) return ui.notify("Target unavailable");
     ui.draft=ui.demo ? b.target : clampInt(lroundf(v.b.target),40,104);
     ui.open(Edit);
   }
@@ -568,7 +638,9 @@ void turnDial(const Model& m, int turn) {
     case Home: return ui.select(Views(m).next(turn));
     case Menu: upper=int(ui.demo ? std::size(demoSettings) : std::size(settings))-1; break;
     case Colors: upper=restorePosition; break;
-    case Edit: ui.draft=clampInt(ui.draft+turn,40,104); return;
+    case Edit: case HeatTo: ui.draft=clampInt(ui.draft+turn,40,104); return;
+    case Video: return;
+    case About: upper=1; break;
     case Speed: upper=int(std::size(speeds))-1; break;
     case Brightness: upper=3; break;
     case Rename: upper=Options(m).count-1; break;
@@ -577,7 +649,7 @@ void turnDial(const Model& m, int turn) {
       upper=ui.demo ? 0 : m.panels[ui.selected==2].count;
       break;
     case Network: case ChangeWifi: upper=1; break;
-    case Diagnostics: upper=2; break;
+    case Diagnostics: upper=diagnosticsPages-1; break;
     case Graph: {
       const int days=ui.demo ? ui.sim.days() : historyDays();
       ui.daysBack=clampInt(ui.daysBack-turn,0,std::max(0,days-1));
@@ -615,10 +687,10 @@ void input(const Model& m, int turn, bool push, int x, int y, uint32_t ms, UiOut
     }
   }
   if (!turn && !push && x<0) return;
-  bool wakeOnly=ui.asleep || ui.dim || ui.idleGuard;
+  bool transition=ui.idleGuard;
   ui.wake();
   ui.toast[0]=0;
-  if (wakeOnly) return;
+  if (transition) return;
   // Never apply a click and a turn together, or allow a menu selection to
   // fall through and become a press on the dial it just opened.
   if (turn) turnDial(m,turn);
@@ -655,11 +727,12 @@ void frame(LGFX_Sprite& s, const Palette* palette=nullptr) {
   }
 }
 
-enum Face { Small, Plain, Strong, Large, Number };
+enum Face { Small, Plain, Strong, Large, Number, Caption };
 void label(LGFX_Sprite& s, int x, int y, const char* text, Color color = ink,
            Face face = Plain, int limit = 176) {
   switch (face) {
     case Small: s.setFont(&fonts::DejaVu12); break;
+    case Caption: s.setFont(&fonts::Font2); break;
     case Plain: s.setFont(&fonts::DejaVu18); break;
     case Strong: s.setFont(&fonts::FreeSansBold9pt7b); break;
     case Large: s.setFont(&fonts::FreeSansBold12pt7b); break;
@@ -742,11 +815,9 @@ void timeOfDay(char* dest, int minute) {
   snprintf(dest, 6, "%02d:%02d", minute / 60 % 24, minute % 60);
 }
 
-void durationText(char* dest, int seconds) {
-  int m = std::max(1, (seconds + 59) / 60);
-  if (m < 60) snprintf(dest, 16, "%dm", m);
-  else if (m % 60 == 0) snprintf(dest, 16, "%dh", m / 60);
-  else snprintf(dest, 16, "%dh%02dm", m / 60, m % 60);
+void arrival(char (&lineText)[48], int target, int hour, int minute) {
+  hour%=24;
+  snprintf(lineText,48,"%d° at ~%d:%02d %s",target,hour%12?hour%12:12,minute,hour<12?"am":"pm");
 }
 
 void ageText(char* dest, int seconds) {
@@ -772,17 +843,22 @@ const char* panelStatus(const Panel& p) {
 
 void spray(LGFX_Sprite& s, bool jets, bool air, uint32_t ms);
 
-void heatLine(char (&lineText)[48], const Panel& p, const Body& b, bool holding) {
+void heatLine(char (&lineText)[48], const Panel& p, const Body& b, bool holding,time_t now=0) {
   bool heat = b.heatMode == 1 || b.heatMode == 4;
   float target = p.fahrenheit(b.target);
   if (!b.active) strcpy(lineText,"Inactive");
   else if (holding) snprintf(lineText,48,"Holding %.0f°",target);
+  else if (b.nearTarget && isfinite(target)) snprintf(lineText,48,"Near target (%.0f°)",target);
   else if (heat && isfinite(target)) {
-    if (b.etaSec>0 && !b.stalled && isfinite(b.temp)) {
-      char eta[16];
-      durationText(eta,b.etaSec);
-      snprintf(lineText,48,"%.0f° in %s",target,eta);
-    } else snprintf(lineText,48,"Heating to %.0f°",target);
+    if (now && b.etaSec>0 && !b.stalled && isfinite(b.temp)) {
+      // Calculate the arrival instant first, so local midnight and DST
+      // transitions use the offset at arrival. Round to the next minute.
+      time_t finish=((now+b.etaSec+59)/60)*60;
+      tm local{};
+      if(localtime_r(&finish,&local))
+        return arrival(lineText,lroundf(target),local.tm_hour,local.tm_min);
+    }
+    snprintf(lineText,48,"Heating to %.0f°",target);
   } else strcpy(lineText, heat ? "Heat requested" : b.heatMode==9 ? "Cooling" :
                 b.heatMode<0 ? "Demand unknown" : b.enabled ? "Heat idle" : "Heat off");
 }
@@ -833,7 +909,7 @@ const char* dialNote(const LiveView& v) {
   if (m.busy) return "Working...";
   if (*ui.toast) return ui.toast;
   if (*m.feedback && (m.lastView<0 || m.lastView==v.i)) return m.feedback;
-  return v.online && v.on && !v.paused && v.b.stalled ? "No rise in 15 min" : "";
+  return v.online && v.on && !v.paused && v.b.stalled && !v.b.nearTarget ? "No rise in 15 min" : "";
 }
 
 void dial(LGFX_Sprite& s,const Model& m) {
@@ -851,18 +927,23 @@ void dial(LGFX_Sprite& s,const Model& m) {
   const bool holding=active && !heating && (ui.demo ||
       (current && v.b.enabled && v.b.heatMode!=9 && v.b.temp>=v.b.target));
   frame(s,heating ? &heatRing : holding ? &holdRing : nullptr);
-  title(s,nameOf(m,i),active ? (ui.demo ? 46 : 40) : 47);
+  title(s,nameOf(m,i),active ? (ui.demo ? 48 : 44) : 47);
   char text[64];
   const char* note=dialNote(v);
   if (!online) {
-    temperature(s,97,recent ? v.p.fahrenheit(v.b.recent) : NAN,amber);
-    label(s,120,142,!m.associated ? "Wi-Fi offline" : !m.hasIP ? "No IP address" :
-          panelStatus(v.p),amber,Strong);
-    if (recent) {
-      char age[16]; ageText(age,v.b.ageSec);
-      snprintf(text,sizeof(text),"Last sample %s ago",age);
-    } else strcpy(text,"Offline");
-    label(s,120,176,*note ? note : text,*note ? amber : muted,Plain,145);
+    bool known=v.p.identity[0] && v.p.result!=PanelResult::Ambiguous;
+    bool showWater=known && on && recent;
+    uint32_t elapsed=ui.lastMs-v.p.sampledMs;
+    bool lost=elapsed>=180000 || v.p.result==PanelResult::Ambiguous;
+    if (showWater) temperature(s,88,v.p.fahrenheit(v.b.recent),muted);
+    else if (known && !on && elapsed<90000) label(s,120,91,"Off",muted,Large);
+    label(s,120,126,connectionNote(v.p,ui.lastMs),lost?amber:muted,Strong,185);
+    if (known) {
+      char age[16]; ageText(age,showWater?v.b.ageSec:elapsed/1000);
+      snprintf(text,sizeof(text),"Updated %s ago",age);
+    } else strcpy(text,"");
+    label(s,120,150,*note?note:text,*note?amber:muted,Small,180);
+    if (v.warming) button(s,120,188,122,"Cancel jets");
     return;
   }
   bool lightOn=ui.demo ? validColor(b.light) : v.light.known && v.light.on;
@@ -877,7 +958,7 @@ void dial(LGFX_Sprite& s,const Model& m) {
   if (!active) {
     s.fillArc(120,100,23,19,305,595,Color(0x88dfed));
     s.fillRoundRect(118,75,5,24,2,Color(0x88dfed));
-    if (!*note && !ui.demo && !v.allows(Control::Start,v.spa?104:89)) note="Start unavailable";
+    if (!*note && !ui.demo && !v.allows(Control::Start,startTemp(m,i))) note="Start unavailable";
     label(s,120,146,*note?note:v.spa?"Press to start spa":"Press to heat pool",
           *note?amber:ink,Strong,165);
     button(s,120,187,82,"Lights",lightOn);
@@ -897,29 +978,30 @@ void dial(LGFX_Sprite& s,const Model& m) {
     } else label(s,43,98,"off",water,Strong);
   }
   if (jets || blower) spray(s,jets,blower,ui.lastMs);
-  temperature(s,88,ui.demo ? b.wholeDegrees() : v.p.fahrenheit(current ? v.b.temp :
+  temperature(s,92,ui.demo ? b.wholeDegrees() : v.p.fahrenheit(current ? v.b.temp :
               recent ? v.b.recent : NAN),ui.demo || current ? ink : muted,hint ? 90 : 102);
   char msg[48];
   if (ui.demo) {
     if (heating) {
-      char eta[16];
-      durationText(eta,(b.until(b.target)+999)/1000);
-      snprintf(msg,sizeof(msg),"%d° in %s",b.target,eta);
+      const int minute=int(((ui.sim.now+b.until(b.target)+59999)/60000)%1440);
+      arrival(msg,b.target,minute/60,minute%60);
     } else snprintf(msg,sizeof(msg),"Holding %d°",b.target);
   } else if (!v.b.active || (v.master && !v.mode && v.b.mode!=2 && v.p.body[1].mode==2))
     strcpy(msg,"Heat armed");
-  else heatLine(msg,v.p,v.b,holding);
+  else heatLine(msg,v.p,v.b,holding,m.clockValid?time(nullptr):0);
   if (!*note && !ui.demo && !current && recent) {
     char age[16]; ageText(age,v.b.ageSec);
     snprintf(text,sizeof(text),"Last sample %s ago",age);
     note=text;
   }
-  label(s,120,128,*note ? note : msg,*note ? amber : holding ? warm : water,Strong,175);
-  if (v.spa) button(s,81,163,67,"Air",blower,queued);
-  button(s,v.spa?158:120,163,v.spa?72:82,"Lights",lightOn);
+  label(s,120,133,*note ? note : msg,*note ? amber : holding ? warm : water,Strong,182);
+  if (v.spa) button(s,81,168,67,"Air",blower,queued);
+  button(s,v.spa?158:120,168,v.spa?72:82,"Lights",lightOn);
   bool canStop=ui.demo || v.allows(Control::Stop);
-  label(s,120,195,!canStop?"Stop unavailable":v.spa?"Press to stop spa":"Press to stop heat",
-        canStop?muted:amber,Small,130);
+  if(canStop){
+    label(s,120,194,"Press to stop",muted,Caption,128);
+    label(s,120,209,v.spa?"spa":"pool heat",muted,Caption,94);
+  }else label(s,120,199,"Stop unavailable",amber,Caption,126);
 }
 
 void menu(LGFX_Sprite& s,const Model& m) {
@@ -938,9 +1020,9 @@ void menu(LGFX_Sprite& s,const Model& m) {
 
 void editor(LGFX_Sprite& s,const Model& m) {
   char text[56];
-  if (ui.page==Edit) {
+  if (ui.page==Edit || ui.page==HeatTo) {
     title(s,nameOf(m,ui.selected));
-    label(s,120,63,"Set target",water,Small);
+    label(s,120,63,ui.page==HeatTo?"Next start":"Set target",water,Small);
     temperature(s,109,ui.draft,ink);
     label(s,41,109,"-",water,Large);
     label(s,199,109,"+",water,Large);
@@ -973,14 +1055,16 @@ void editor(LGFX_Sprite& s,const Model& m) {
   button(s,120,192,74,"Back");
 }
 
-void help(LGFX_Sprite& s,const Model& m) {
+void help(LGFX_Sprite& s,const Model& m,int offset) {
   HelpText page(m);
-  title(s,"Help",42);
-  ui.pos=std::min(ui.pos,page.count-5);
+  if(ui.demo)label(s,120,34,"DEMO HELP",amber,Strong,108);
+  else title(s,"Help",34);
+  offset=clampInt(offset,0,page.count-5);
   for (int j=0;j<5;++j) {
-    int k=ui.pos+j;
-    int y=68+26*j;
+    int k=offset+j;
+    int y=page.rowY(j,offset);
     if (!k || k==page.count-1) button(s,120,y,74,"Back");
+    else if(k==1) button(s,120,y,120,"Watch video",true);
     else {
       const char* t=page.lines[k];
       bool heading=t[0]=='#';
@@ -988,7 +1072,7 @@ void help(LGFX_Sprite& s,const Model& m) {
     }
   }
   s.fillRect(208,85,2,70,line);
-  s.fillRect(208,85+ui.pos*58/(page.count-5),2,12,water);
+  s.fillRect(208,85+offset*58/(page.count-5),2,12,water);
   label(s,120,201,"Turn to scroll",muted,Small,106);
 }
 
@@ -1126,8 +1210,17 @@ int panelDial(const Model& m, int role) {
   return m.present[0] ? 0 : m.present[1] ? 1 : -1;
 }
 
+void uptimeText(char (&out)[32], uint64_t seconds) {
+  unsigned hours=unsigned(seconds/3600%24), minutes=unsigned(seconds/60%60);
+  if (seconds>=86400)
+    snprintf(out,sizeof(out),"%llud %02u:%02u",(unsigned long long)(seconds/86400),hours,minutes);
+  else
+    snprintf(out,sizeof(out),"%02u:%02u:%02u",hours,minutes,unsigned(seconds%60));
+}
+
 void diagnostics(LGFX_Sprite& s, const Model& m) {
-  ui.pos = wrap(ui.pos, 3);
+  if (ui.pos==diagnosticsPages-1) return drawDevicePage(s,m.device);
+  frame(s);
   label(s, 120, 44, "NETWORK", muted, Strong, 118);
   char text[48];
   if (ui.pos == 0) {
@@ -1163,12 +1256,14 @@ void diagnostics(LGFX_Sprite& s, const Model& m) {
   } else {
     label(s, 120, 80, m.clockValid ? "Clock synced" : "Clock pending",
           m.clockValid ? mint : amber, Strong);
-    label(s, 120, 110, historyWritable() ? "Local storage" : "No flash log",
+    label(s, 120, 106, historyWritable() ? "Local storage" : "No flash log",
           historyWritable() ? ink : amber, Plain);
     snprintf(text, sizeof(text), "Logged days   %d", historyDays());
-    label(s, 120, 139, text, water, Plain);
+    label(s, 120, 130, text, water, Plain);
+    snprintf(text,sizeof(text),"Events   %d",m.events);
+    label(s,120,153,m.eventStorage?text:"Event log offline",m.eventStorage?water:amber,Plain);
   }
-  pager(s, ui.pos, 3, 181);
+  pager(s, ui.pos, diagnosticsPages, 181);
   label(s, 120, 204, "Back", ink, Strong);
 }
 
@@ -1213,7 +1308,9 @@ void equipment(LGFX_Sprite& s,const Model& m) {
     label(s,120,128,text,muted,Plain);
   }
   if (!ui.demo && v.p.count) arrows(s,107,93,ui.pos>0,ui.pos<v.p.count);
-  button(s,120,158,94,"Rename");
+  button(s,65,158,84,"Rename");
+  snprintf(text,sizeof(text),"Heat to %d°",startTemp(m,i));
+  button(s,163,158,106,text);
   button(s,120,192,74,"Back");
 }
 
@@ -1237,24 +1334,148 @@ void network(LGFX_Sprite& s,const Model& m) {
 
 }  // namespace
 
+void drawHelpPreview(LGFX_Sprite& s,const Model& m){
+  s.setTextDatum(lgfx::textdatum_t::middle_center);
+  frame(s);
+  help(s,m,0);
+}
+
+void drawVideoPage(LGFX_Sprite& s){
+  // https://youtu.be/cwrHpvNtZOs • node-qrcode 1.5.4, level M.
+  // Render each module at 4 pixels with a four-module quiet zone.
+  static constexpr uint32_t rows[]={
+    0b11111110010111001001001111111u,
+    0b10000010101000111011001000001u,
+    0b10111010000011101010101011101u,
+    0b10111010011011110111101011101u,
+    0b10111010110010100111001011101u,
+    0b10000010010011000011001000001u,
+    0b11111110101010101010101111111u,
+    0b00000000000111101101000000000u,
+    0b10101010001010110101100010010u,
+    0b11011000011000110111101001001u,
+    0b10000111101001000000111010111u,
+    0b11010001001000010100000000010u,
+    0b10111110101100001000001101011u,
+    0b01111000111001011010111001001u,
+    0b11111111101010111110010111011u,
+    0b00111000101011101100111001010u,
+    0b00001111011010110000011101011u,
+    0b01011101111110110000111001101u,
+    0b10110110111101000100001100011u,
+    0b01011000011000010110011011010u,
+    0b10101111001110001100111110000u,
+    0b00000000101111011111100010111u,
+    0b11111110010000111111101011011u,
+    0b10000010010011101110100011010u,
+    0b10111010110110110010111110010u,
+    0b10111010000010110000100110100u,
+    0b10111010101100100101000111001u,
+    0b10000010011011010001100000010u,
+    0b11111110111001101000111001011u,
+  };
+  static_assert(std::size(rows)==29);
+  s.setTextDatum(lgfx::textdatum_t::middle_center);
+  frame(s);
+  label(s,120,32,"Scan for video",ink,Caption,114);
+  s.fillRect(46,44,148,148,0xffffffu);
+  for(int y=0;y<29;++y)
+    for(int x=0;x<29;++x)
+      if(rows[y]&(1u<<(28-x)))s.fillRect(62+x*4,60+y*4,4,4,0u);
+  button(s,120,207,74,"Back");
+}
+
+void drawAboutPage(LGFX_Sprite& s,int section){
+  s.setTextDatum(lgfx::textdatum_t::middle_center);
+  frame(s);
+  if(!section){
+    title(s,"Waterline",47);
+    label(s,120,73,firmwareBuild,water,Plain,152);
+    label(s,120,104,"Designed by Bob Pritchett",ink,Caption,189);
+    label(s,120,130,"BobPritchett.com",mint,Strong,172);
+    label(s,120,157,"Turn for notices",muted,Caption,150);
+  }else{
+    title(s,"Notices",47);
+    label(s,120,73,"Waterline MIT",water,Strong,146);
+    label(s,120,96,"2026 Bob Pritchett",ink,Caption,168);
+    label(s,120,119,"Third-party notices",muted,Caption,168);
+    label(s,120,139,"github.com/BobPritchett",mint,Caption,182);
+    label(s,120,156,"/Waterline",mint,Caption,120);
+  }
+  s.fillRect(218,95,2,48,line);
+  s.fillRect(218,95+section*24,2,24,water);
+  button(s,120,192,74,"Back");
+}
+
+// A synthetic, read-only rendering for checking the actual font metrics.
+// It cannot inject input, and the live state is restored before returning.
+void drawWarmupPreview(LGFX_Sprite& s){
+  State saved=ui;
+  ui=State{};
+  Model sample;
+  sample.associated=sample.hasIP=sample.clockValid=sample.warming=true;
+  auto& p=sample.panels[1];
+  p.result=PanelResult::Ok;
+  p.controllable=p.blower.known=true;
+  strcpy(p.identity,"fixture");
+  for(auto& b:p.body){
+    b.gas=true;
+    b.mode=1;
+    b.target=104;
+  }
+  auto& b=p.body[0];
+  b.temp=89;b.active=b.enabled=true;b.mode=2;b.heatMode=1;b.etaSec=1980;
+  b.etaTarget=101;b.estimated=true;
+  s.setTextDatum(lgfx::textdatum_t::middle_center);
+  dial(s,sample);
+  ui=saved;
+}
+
+void drawDevicePage(LGFX_Sprite& s,const DeviceHealth& device) {
+  s.setTextWrap(false,false);
+  s.setTextDatum(lgfx::textdatum_t::middle_center);
+  frame(s);
+  label(s,120,41,"DEVICE",muted,Strong,118);
+  char value[32];
+  auto row=[&](int y,const char* name,int labelWidth,Color color) {
+    s.setTextDatum(lgfx::textdatum_t::middle_left);
+    label(s,39,y,name,muted,Plain,labelWidth);
+    s.setTextDatum(lgfx::textdatum_t::middle_right);
+    label(s,201,y,value,color,Strong,156-labelWidth);
+  };
+  auto heapText=[&](uint32_t bytes) {
+    if (bytes<1024) snprintf(value,sizeof(value),"%u B",unsigned(bytes));
+    else snprintf(value,sizeof(value),"%u KiB",unsigned(bytes/1024));
+  };
+  uptimeText(value,device.uptimeSec);
+  row(70,"Uptime",64,ink);
+  s.drawFastHLine(39,86,162,line);
+  heapText(device.freeBytes);
+  row(102,"Free heap",83,water);
+  heapText(device.minimumBytes);
+  row(127,"Min free",83,water);
+  const int percent=device.fragmentation();
+  if (percent<0) strcpy(value,"--");
+  else snprintf(value,sizeof(value),"%d%%",percent);
+  row(152,"Fragmentation",109,water);
+  s.setTextDatum(lgfx::textdatum_t::middle_center);
+  pager(s,diagnosticsPages-1,diagnosticsPages,181);
+  label(s,120,204,"Back",ink,Strong,72);
+}
+
 void drawUI(LGFX_Sprite& s,const Model& m,int turn,bool push,
             int x,int y,uint32_t ms,UiOutput& out) {
   out={};
   input(m,turn,push,x,y,ms,out);
   out.demo=ui.demo;
   out.view=ui.view();
-  if (ui.asleep) {
-    out.brightness=0;
-    s.fillScreen(0u);
-    ui.shown=false;
-    return;
-  }
   int level=ui.page==Brightness?(ui.pos+1)*25:ui.brightness;
-  out.brightness=ui.dim ? (level*38+50)/100 : level;
+  out.brightness=(level*ui.idlePercent+50)/100;
   s.setTextDatum(lgfx::textdatum_t::middle_center);
   s.setTextWrap(false,false);
   bool home=ui.page==Home && !ui.utility;
   const LiveView v{m};
+  ui.cancelShown=home && !ui.demo && !v.online && v.warming;
   if (home && !ui.demo) v.observeActions();
   else ui.guardedView=-1;
   if (home) {
@@ -1262,21 +1483,24 @@ void drawUI(LGFX_Sprite& s,const Model& m,int turn,bool push,
     ui.shown=v.ready() && out.intent.action==Control::None &&
              !out.startSetup && !out.editNames;
     if (ui.shown) ui.binding=v.capture();
+  } else if (ui.page==Diagnostics) {
+    diagnostics(s,m);
   } else {
     const int n=ui.page==Colors ? preview(m) : -1;
     frame(s,validColor(n) ? &lights[n] : nullptr);
     switch (ui.page) {
       case Home: utility(s); break;
       case Menu: menu(s,m); break;
-      case Help: help(s,m); break;
-      case Edit: case Colors: case Rename: case Brightness: case Speed: editor(s,m); break;
+      case Help: help(s,m,ui.pos); break;
+      case Edit: case HeatTo: case Colors: case Rename: case Brightness: case Speed: editor(s,m); break;
+      case Video: drawVideoPage(s); break;
+      case About: drawAboutPage(s,ui.pos); break;
       case Graph: case List: logbook(s,m); break;
       case Equipment: equipment(s,m); break;
-      case Diagnostics: diagnostics(s,m); break;
       case Network: case ChangeWifi: network(s,m); break;
     }
   }
-  if (ui.demo && ui.page!=Graph && ui.page!=List)
+  if (ui.demo && ui.page!=Graph && ui.page!=List && ui.page!=Video && ui.page!=Help)
     label(s,120,26,"DEMO",amber,Small,58);
   if ((home || ui.page==Colors) && v.spa && (ui.demo ? ui.sim.body[ui.selected].on :
       v.online && v.on)) {
