@@ -2,7 +2,17 @@
 
 Waterline is a rotary pool and spa controller I designed for my Pentair IntelliCenter setup. Turn the ring to choose a pool or spa, press to start or stop it, and tap the temperature to adjust the target. The dial shows how the water is warming and when the jets should start.
 
-**[Try the knob simulator](https://bobpritchett.github.io/Waterline/)** · [Watch the video on YouTube](https://youtu.be/cwrHpvNtZOs) · [Build the physical knob](firmware/README.md)
+<p align="center">
+  <a href="https://bobpritchett.github.io/Waterline/">
+    <img src="docs/images/waterline-knob.png" width="348" alt="Open the Waterline simulator. The spa is at 100° with jets, Air and blue lights on, heating toward 104°.">
+  </a>
+</p>
+
+<p align="center">
+  <strong><a href="https://bobpritchett.github.io/Waterline/">Try the knob simulator</a></strong> ·
+  <a href="https://youtu.be/cwrHpvNtZOs">Watch the video</a> ·
+  <a href="#build-your-own">Build your own</a>
+</p>
 
 I’ve tested Waterline on my own equipment, but I have limited operating history and data. I’m sharing it as a starting point for developers building their own controllers. Pentair does not officially support or endorse Waterline.
 
@@ -11,6 +21,25 @@ I’ve tested Waterline on my own equipment, but I have limited operating histor
 Designed by [Bob Pritchett](https://BobPritchett.com). Waterline’s original code is available under the [MIT License](LICENSE). See [third-party credits and licenses](THIRD_PARTY_NOTICES.md) and the [interaction and outage notes](ELECROW.md).
 
 [Pentair](https://www.pentair.com/legal/registrations.html) and [IntelliCenter](https://ttabvue.uspto.gov/ttabvue/ttabvue-91247971-OPP-1.pdf#page=24) are trademarks of Pentair Water Pool and Spa, Inc. or its affiliates. They identify the equipment I used.
+
+## Build your own
+
+1. **Buy the knob.** I used [this ELECROW 1.28″ CrowPanel rotary display on Amazon](https://www.amazon.com/dp/B0G3TVV5H7) (DHE38128D, ESP32-S3).
+2. **Plug it into your computer** with a USB data cable.
+3. **Ask your AI coding agent to install Waterline.** Use an agent that can run commands on the computer connected to the knob. You can paste this prompt directly into it.
+
+~~~text
+Install Waterline from https://github.com/BobPritchett/Waterline on my
+USB-connected ELECROW knob. Follow firmware/README.md and set up the build tools.
+Verify the board and USB port. Stop if you can't identify the device.
+Back up the original firmware, then build, flash and verify Waterline.
+Guide me through Wi-Fi setup. Keep credentials and backups private.
+Don't send any pool or spa commands.
+~~~
+
+Waterline currently ships as source code. Your agent can handle the [build and installation steps](firmware/README.md#board-and-tools) for you.
+
+Once the knob starts, scan its QR code with your phone to join its temporary network. Follow the [setup instructions](firmware/README.md#private-setup) to connect the knob to your 2.4 GHz Wi-Fi and confirm the equipment it discovers. After setup, a 5 V USB charger rated for at least 1 A can power the knob on its own.
 
 ## Run the offline demo
 
