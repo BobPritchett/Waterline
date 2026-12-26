@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+release = factory = None
+
 
 class Flash:
     def __init__(self, data):
@@ -38,6 +40,8 @@ class Flash:
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
+        if release is None:
+            self.skipTest('Run test_install.py with the directory containing the packaged ZIPs.')
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         self.work = Path(td.name)
@@ -124,6 +128,17 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.simulate(self.first, 'backup', diagnostic=b'WL CHECK flash=16777216 ram=8388608 touch=0')
         self.assertEqual(self.dev.calls, [[0, 0x8000, 0xe000, 0x10000]])
+
+    def test_periodic_status_after_write_timeout(self):
+        from unittest.mock import MagicMock
+        link = MagicMock()
+        link.__enter__.return_value = link
+        link.write.side_effect = TimeoutError
+        link.read_until.return_value = b'WL WL-1.3.2-r1 tests=1111 touch=1\n'
+        link.readline.side_effect = [b'WL ctrl=11 busy=0 warm=0 queued=0 setup=0 demo=0\n', b'WL screen=2\n']
+        serial = types.SimpleNamespace(Serial=lambda *args, **kwargs: link, SerialTimeoutException=TimeoutError)
+        with patch.dict(sys.modules, serial=serial), redirect_stdout(io.StringIO()):
+            self.tool.ready(self.tool.read_status('fixture'))
 
 
 if __name__ == '__main__':

@@ -86,7 +86,11 @@ def read_status(port, diagnostic=False, timeout=12):
             with link:
                 link.reset_input_buffer()
                 if not diagnostic:
-                    link.write(b'STATUS\n')
+                    try:
+                        link.write(b'STATUS\n')
+                    except serial.SerialTimeoutException:
+                        # Continue reading the periodic report on this handle.
+                        print('Waiting for the automatic USB status report.', flush=True)
                 while time.monotonic() < end:
                     row = link.read_until(b'\n', 1024)
                     if row.startswith(marker):

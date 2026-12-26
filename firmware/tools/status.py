@@ -12,7 +12,7 @@ def main():
     device, = [p for p in list_ports.comports() if p.device == name]
     if (device.vid, device.pid) != (0x303A, 0x1001):
         sys.exit('Unexpected device')
-    link = serial.Serial(None, 115200, timeout=.4)
+    link = serial.Serial(None, 115200, timeout=.4, write_timeout=2)
     link.dtr, link.rts, link.port = True, False, name
     with link as port:
         def control_summary():
@@ -26,7 +26,12 @@ def main():
                     print(display.decode('ascii', errors='replace'), flush=True)
 
         port.reset_input_buffer()
-        port.write(b'STATUS\n')
+        try:
+            port.write(b'STATUS\n')
+        except serial.SerialTimeoutException:
+            # A reset can leave the host's USB transmit side stalled.
+            # The running knob also reports health every five seconds.
+            print('USB request timed out. Listening for the automatic status report.', file=sys.stderr)
         rejoin = len(sys.argv) == 3
         end = time.monotonic() + (45 if rejoin else 8)
         while time.monotonic() < end:
@@ -39,7 +44,10 @@ def main():
                     control_summary()
                 return
             if line.startswith(b'WL WL-'):
-                port.write(b'REJOIN\n')
+                try:
+                    port.write(b'REJOIN\n')
+                except serial.SerialTimeoutException:
+                    sys.exit('Wi-Fi rejoin unconfirmed. Check the knob before retrying.')
                 rejoin = False
                 # Keep sampling until both roles are freshly verified again.
                 start = time.monotonic()

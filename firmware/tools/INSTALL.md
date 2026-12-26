@@ -12,7 +12,7 @@ This installer is for an ordinary unencrypted board without Secure Boot. Do not 
 ## Install
 
 1. Download the appropriate ZIP and `SHA256SUMS.txt` from the **same** [GitHub Release](https://github.com/BobPritchett/Waterline/releases). Compare the SHA-256 of the ZIP with its entry **before extracting or running it**. Use `Get-FileHash` on Windows or `shasum -a 256` on macOS. Extract into a new local folder outside any synced drive.
-2. With the knob unplugged, run the following commands from the extracted folder using Python 3.12. These examples use PowerShell. On macOS or Linux, use `python3` and `./.venv/bin/python` instead of the Windows paths. The build toolchain is unnecessary.
+2. For an update, finish any pending actions and exit setup or Demo before disconnecting the knob. With the knob unplugged, run the following commands from the extracted folder using Python 3.12. These examples use PowerShell. On macOS or Linux, use `python3` and `./.venv/bin/python` instead of the Windows paths. The build toolchain is unnecessary.
 
 ~~~powershell
 python install.py --check
