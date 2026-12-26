@@ -1,6 +1,8 @@
 # Waterline on the ELECROW rotary display
 
-**WL-1.3.1-r3** runs on the 240 × 240 silver CrowPanel rotary DHE38128D. Use a 5 V USB supply rated for at least 1 A. The knob uses its own Wi-Fi connection, clock, direct IntelliCenter connection and flash journals. It does not depend on the PC dashboard. A public time server is used for clock synchronization. No telemetry goes to that server.
+**WL-1.3.2-r1** runs on the 240 × 240 silver CrowPanel rotary DHE38128D. Use a 5 V USB supply rated for at least 1 A. The knob uses its own Wi-Fi connection, clock, direct IntelliCenter connection and flash journals. It does not depend on the PC dashboard. A public time server is used for clock synchronization. No telemetry goes to that server.
+
+For USB installation without PlatformIO, download **first-install** for a stock unit or **update** for a working Waterline knob from [GitHub Releases](https://github.com/BobPritchett/Waterline/releases/latest). Verify the ZIP against `SHA256SUMS.txt` and follow the enclosed `INSTALL.md`.
 
 ## Use the knob
 
@@ -210,3 +212,7 @@ python -c "from pathlib import Path; p=Path('local'); b=(p/'factory.bin').read_b
 ~~~
 
 Require successful verification before resetting. If a full verification transfer stalls, keep the original backup intact and compare in smaller blocks before booting. Do not use a different unit's NVS or full image.
+
+## Network software credits
+
+This product includes software developed by Computing Services at Carnegie Mellon University (http://www.cmu.edu/computing/). It includes software developed by the University of California, Berkeley.

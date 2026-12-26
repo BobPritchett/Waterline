@@ -1,6 +1,6 @@
 # Waterline credits and licenses
 
-Bob Pritchett designed Waterline. Its original code is [MIT licensed](LICENSE). The projects below retain their own licenses. This repository distributes source and builds a standalone browser demo. Firmware dependencies are fetched separately by the build tools.
+Bob Pritchett designed Waterline. Its original code is [MIT licensed](LICENSE). The projects below retain their own licenses. Each firmware release ZIP includes the installer, notices, application source, corresponding Arduino-ESP32 and Adafruit NeoPixel sources, and relinking instructions in `RELINK.md`. Keep these materials with the downloads.
 
 ## Browser demo and protocol research
 
@@ -21,7 +21,7 @@ The [build configuration](firmware/platformio.ini) pins the platform and librari
 | [Arduino-ESP32 3.3.13](https://github.com/espressif/arduino-esp32) | Arduino core and hardware services. [LGPL 2.1](licenses/LGPL-2.1.txt) or later, with component-specific terms. |
 | [ESP-IDF](https://github.com/espressif/esp-idf) | Espressif SDK. [Apache 2.0](licenses/Apache-2.0.txt) with separate terms for individual components, including [lwIP](licenses/lwIP.txt), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) and vendor binaries. |
 
-The UI selects LovyanGFX’s [DejaVu Sans](licenses/DejaVu.txt) and FreeSans Bold bitmap fonts. Adafruit describes the [GFX fonts’ GNU FreeFont origin](https://learn.adafruit.com/adafruit-gfx-graphics-library/using-fonts). Check the [FreeFont terms](https://www.gnu.org/software/freefont/license.html) for the specific glyph data before shipping firmware.
+The [display inventory](licenses/DISPLAY.md) covers the bundled fonts, the Waterline Bold bitmap adaptation of Liberation Sans Bold and the QR code notices. The [SDK inventory](licenses/SDK.md) identifies the reviewed bootloader, runtime, network and vendor components and their notices. Settings → About on the knob links these credits to the license texts.
 
 Development and commissioning use [PlatformIO](https://github.com/platformio/platformio-core), [pioarduino](https://github.com/pioarduino/platform-espressif32), [pySerial](https://github.com/pyserial/pyserial) and [esptool](https://github.com/espressif/esptool). Install these tools separately.
 

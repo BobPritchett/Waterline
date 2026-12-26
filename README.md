@@ -26,18 +26,22 @@ Designed by [Bob Pritchett](https://BobPritchett.com). Waterline’s original co
 
 1. **Buy the knob.** I used [this ELECROW 1.28″ CrowPanel rotary display on Amazon](https://www.amazon.com/dp/B0G3TVV5H7) (DHE38128D, ESP32-S3).
 2. **Plug it into your computer** with a USB data cable.
-3. **Ask your AI coding agent to install Waterline.** Use an agent that can run commands on the computer connected to the knob. You can paste this prompt directly into it.
+3. **Ask your AI coding agent to install Waterline.** Use an agent that can run commands on the computer connected to the knob. Copy this prompt to install the [latest prebuilt firmware](https://github.com/BobPritchett/Waterline/releases/latest) without a development setup.
 
 ~~~text
-Install Waterline from https://github.com/BobPritchett/Waterline on my
-USB-connected ELECROW knob. Follow firmware/README.md and set up the build tools.
-Verify the board and USB port. Stop if you can't identify the device.
-Back up the original firmware, then build, flash and verify Waterline.
-Guide me through Wi-Fi setup. Keep credentials and backups private.
-Don't send any pool or spa commands.
+Install the latest prebuilt Waterline firmware on my USB-connected ELECROW knob.
+Use https://github.com/BobPritchett/Waterline/releases/latest.
+Confirm the exact DHE38128D rotary model, USB port and current firmware with me
+if needed. Stop on any ambiguity. Choose the first-install ZIP for a stock knob
+or the update ZIP for a working Waterline knob. Verify its SHA-256 against
+SHA256SUMS.txt from that release before extracting or running anything.
+Read INSTALL.md. Set up Python and the installer dependencies, save the backup
+in a new private folder outside Git and cloud sync, then flash and verify.
+Guide me through phone setup if needed. Never ask me to paste Wi-Fi credentials
+into chat. Keep device data private and don't send pool or spa commands.
 ~~~
 
-Waterline currently ships as source code. Your agent can handle the [build and installation steps](firmware/README.md#board-and-tools) for you.
+Each ZIP includes the installer, firmware, source and license notices. A stock knob needs **first-install**. For a working Waterline knob, **update** preserves Wi-Fi settings, preferences and history. Finish any pending actions before restarting. To build from source, follow the [firmware guide](firmware/README.md#board-and-tools).
 
 Once the knob starts, scan its QR code with your phone to join its temporary network. Follow the [setup instructions](firmware/README.md#private-setup) to connect the knob to your 2.4 GHz Wi-Fi and confirm the equipment it discovers. After setup, a 5 V USB charger rated for at least 1 A can power the knob on its own.
 
@@ -147,3 +151,7 @@ No live configuration is required for tests. Run `python -m unittest -v` to chec
 - [Communicating with an IntelliCenter controller](https://github.com/parnic/node-intellicenter/wiki/Communicating-with-an-IntelliCenter-controller) describes JSON messages and transports.
 - [pyintellicenter API](https://github.com/joyfulhouse/pyintellicenter/blob/main/docs/API.md) describes inventory and telemetry readbacks.
 - [Pentameter field documentation](https://pkg.go.dev/github.com/astrostl/pentameter/intellicenter) documents water modes and heat status.
+
+## Network software credits
+
+This product includes software developed by Computing Services at Carnegie Mellon University (http://www.cmu.edu/computing/). It includes software developed by the University of California, Berkeley.

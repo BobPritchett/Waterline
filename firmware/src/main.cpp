@@ -74,7 +74,7 @@ void compare(){
         Serial.println();
     }
 }
-enum class Preview { Live,Device,Help,Video,About,Notices,Warmup };
+enum class Preview { Live,Device,Help,Video,About,Notices,Licenses,Warmup };
 void frame(Preview page=Preview::Live);
 bool privateScreen=true;
 void usb(){
@@ -106,6 +106,7 @@ void usb(){
             else if(!strcmp(line,"FRAME VIDEO"))frame(Preview::Video);
             else if(!strcmp(line,"FRAME ABOUT"))frame(Preview::About);
             else if(!strcmp(line,"FRAME NOTICES"))frame(Preview::Notices);
+            else if(!strcmp(line,"FRAME LICENSES"))frame(Preview::Licenses);
             else if(!strcmp(line,"FRAME WARMUP"))frame(Preview::Warmup);
             else if(!strcmp(line,"COMPARE"))compare();
             else if(!strcmp(line,"REJOIN") && !reconnectWifi())Serial.println("WL busy");
@@ -135,6 +136,7 @@ void frame(Preview page){
         if(page==Preview::Help)drawHelpPreview(preview,live);
         if(page==Preview::Video)drawVideoPage(preview);
         if(page==Preview::About || page==Preview::Notices)drawAboutPage(preview,page==Preview::Notices);
+        if(page==Preview::Licenses)drawAboutPage(preview,2);
         if(page==Preview::Warmup)drawWarmupPreview(preview);
     }
     Serial.println("FRAME 240 240 RGB565BE");

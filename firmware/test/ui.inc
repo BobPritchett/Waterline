@@ -313,6 +313,8 @@ bool uiTests(LGFX_Sprite& s) {
   setting(5);
   check(ui.page==About && !out.demo && none(),__LINE__);
   paint(10);
+  check(ui.page==About && ui.pos==2 && none(),__LINE__);
+  paint(-1);
   check(ui.page==About && ui.pos==1 && none(),__LINE__);
   pressTest();
   check(ui.page==Menu && ui.pos==5 && none(),__LINE__);

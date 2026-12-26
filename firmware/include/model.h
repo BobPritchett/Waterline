@@ -3,7 +3,7 @@
 #include <time.h>
 #include <math.h>
 
-inline constexpr char firmwareBuild[]="WL-1.3.1-r3";
+inline constexpr char firmwareBuild[]="WL-1.3.2-r1";
 
 enum class PanelResult : uint8_t { Ok, Tcp, Timeout, Invalid, Disconnected, Memory, Ambiguous, Searching };
 enum class Control : uint8_t { None, Start, Stop, SetTarget, JetsOn, JetsOff, AirOn, AirOff, Color, Restore };

@@ -12,3 +12,7 @@
 ## Firmware
 
 The Pages workflow publishes no firmware. Before distributing a binary or a preloaded device, follow the [firmware licensing checklist](../THIRD_PARTY_NOTICES.md#before-distributing-a-binary-or-a-preloaded-knob). [Settings → About](../ELECROW.md#settings--about) shows credits and the location of the notices.
+
+Build both PlatformIO targets in a clean workspace. Check the resulting maps, dependency versions, license notices, public source paths and font inventory. Run `python firmware/tools/package_release.py --build <clean-firmware/.pio/build> --core <framework-arduinoespressif32> --out <new-directory>` from the reviewed commit. The packager includes only selected files, the firmware and library sources, and the four first-install components where applicable. Never upload a raw device dump, combined factory image, ELF, linker map or development directory.
+
+Run `python firmware/test/test_install.py <new-directory>` to test the actual ZIPs on simulated flash. Verify both downloads, scan the extracted files for private markers and test the update on identified hardware. Upload only the two tested ZIPs and `SHA256SUMS.txt` to the release for that commit. Verify the public downloads again.

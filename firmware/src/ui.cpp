@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "waterline_bold.h"
 #include "gesture.h"
 
 #include <algorithm>
@@ -640,7 +641,7 @@ void turnDial(const Model& m, int turn) {
     case Colors: upper=restorePosition; break;
     case Edit: case HeatTo: ui.draft=clampInt(ui.draft+turn,40,104); return;
     case Video: return;
-    case About: upper=1; break;
+    case About: upper=2; break;
     case Speed: upper=int(std::size(speeds))-1; break;
     case Brightness: upper=3; break;
     case Rename: upper=Options(m).count-1; break;
@@ -734,9 +735,9 @@ void label(LGFX_Sprite& s, int x, int y, const char* text, Color color = ink,
     case Small: s.setFont(&fonts::DejaVu12); break;
     case Caption: s.setFont(&fonts::Font2); break;
     case Plain: s.setFont(&fonts::DejaVu18); break;
-    case Strong: s.setFont(&fonts::FreeSansBold9pt7b); break;
-    case Large: s.setFont(&fonts::FreeSansBold12pt7b); break;
-    case Number: s.setFont(&fonts::FreeSansBold24pt7b); break;
+    case Strong: s.setFont(&waterline_bold::Strong); break;
+    case Large: s.setFont(&waterline_bold::Large); break;
+    case Number: s.setFont(&waterline_bold::Numbers); break;
   }
   // The bundled fonts contain only printable ASCII. Draw the degree glyph
   // separately so it also works in a sentence, with no missing-glyph box.
@@ -1394,16 +1395,24 @@ void drawAboutPage(LGFX_Sprite& s,int section){
     label(s,120,104,"Designed by Bob Pritchett",ink,Caption,189);
     label(s,120,130,"BobPritchett.com",mint,Strong,172);
     label(s,120,157,"Turn for notices",muted,Caption,150);
-  }else{
+  }else if(section==1){
     title(s,"Notices",47);
     label(s,120,73,"Waterline MIT",water,Strong,146);
     label(s,120,96,"2026 Bob Pritchett",ink,Caption,168);
-    label(s,120,119,"Third-party notices",muted,Caption,168);
+    label(s,120,119,"Turn for licenses",muted,Caption,168);
     label(s,120,139,"github.com/BobPritchett",mint,Caption,182);
     label(s,120,156,"/Waterline",mint,Caption,120);
+  }else{
+    title(s,"Libraries",42);
+    label(s,120,65,"Arduino-ESP32 LGPL 2.1+",water,Caption,154);
+    label(s,120,83,"(c) 2005-2013 Arduino Team",ink,Caption,180);
+    label(s,120,101,"Adafruit NeoPixel LGPL 3+",water,Caption,178);
+    label(s,120,119,"Phil Burgess, Adafruit",ink,Caption,170);
+    label(s,120,137,"(c) 2020 Lucian Copeland",ink,Caption,174);
+    label(s,120,157,"GPL / LGPL in licenses/",mint,Caption,158);
   }
   s.fillRect(218,95,2,48,line);
-  s.fillRect(218,95+section*24,2,24,water);
+  s.fillRect(218,95+section*16,2,16,water);
   button(s,120,192,74,"Back");
 }
 
