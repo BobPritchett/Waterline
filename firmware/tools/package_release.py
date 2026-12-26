@@ -27,7 +27,8 @@ def check(data, name):
     forbidden = rb'(?i)(?:(?<![a-z])[a-z]:[\\/](?:users|code|temp|windows)[\\/]|/users/[^/]+/\.platformio|/home/[^/]+/\.platformio|-----BEGIN [A-Z ]*PRIVATE KEY|github_pat_|ghp_[\w]{30}|DialSession\.heatingSeed\s*=\s*\{)'
     if re.search(forbidden, data):
         raise ValueError(f'Check private paths or tokens in {name}')
-    if name.endswith('.bin') and re.search(rb'(?i)users[\\/]|\.platformio|[\\/]\.pio[\\/]|[a-z]:[\\/]', data):
+    # Three matching machine-code bytes alone are not a printable drive path.
+    if name.endswith('.bin') and re.search(rb'(?i)users[\\/]|\.platformio|[\\/]\.pio[\\/]|[a-z]:[\\/][ -~]{3}', data):
         raise ValueError(f'Local binary path in {name}')
 
 
